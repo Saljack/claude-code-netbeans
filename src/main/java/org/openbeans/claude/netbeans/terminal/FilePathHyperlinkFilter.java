@@ -105,8 +105,17 @@ final class FilePathHyperlinkFilter implements HyperlinkFilter {
      * doesn't know how to open as text, e.g. {@code .nbattrs}).
      */
     private static LinkInfo buildLinkInfo(File file, int lineNumber) {
+        boolean markdown = MarkdownPreview.isMarkdown(file);
         LinkInfoEx.PopupMenuGroupProvider popup = mouseEvent -> {
             java.util.List<TerminalAction> actions = new java.util.ArrayList<>();
+            if (markdown) {
+                actions.add(new TerminalAction(
+                        new TerminalActionPresentation("Open Markdown preview", java.util.Collections.emptyList()),
+                        keyEvent -> {
+                            MarkdownPreview.open(file);
+                            return true;
+                        }));
+            }
             actions.add(new TerminalAction(
                     new TerminalActionPresentation("Open in NetBeans editor", java.util.Collections.emptyList()),
                     keyEvent -> {
@@ -128,7 +137,13 @@ final class FilePathHyperlinkFilter implements HyperlinkFilter {
             return actions;
         };
         return new LinkInfoEx.Builder()
-                .setNavigateCallback(() -> openInEditor(file, lineNumber))
+                .setNavigateCallback(() -> {
+                    if (markdown && lineNumber <= 0) {
+                        MarkdownPreview.open(file);
+                    } else {
+                        openInEditor(file, lineNumber);
+                    }
+                })
                 .setPopupMenuGroupProvider(popup)
                 .build();
     }
