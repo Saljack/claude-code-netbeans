@@ -110,6 +110,8 @@ final class ClosableTabHeader extends JPanel {
             }
         }));
         popup.addSeparator();
+        popup.add(new SessionsMenu(session.getCwd()));
+        popup.addSeparator();
         popup.add(new JMenuItem(new AbstractAction(
                 NbBundle.getMessage(ClosableTabHeader.class, "MENU_CloseTab")) {
             @Override
@@ -191,62 +193,6 @@ final class ClosableTabHeader extends JPanel {
             case IDLE:
             default:
                 return "Idle - waiting for input";
-        }
-    }
-
-    /**
-     * Tiny filled circle whose color reflects the session's current
-     * {@link ClaudeTerminalSession.ActivityState}. Repaints whenever the
-     * state changes (the listener registered in the constructor calls
-     * {@code repaint()} on the host label).
-     */
-    private static final class StatusDotIcon implements javax.swing.Icon {
-
-        private static final int SIZE = 8;
-        private static final java.awt.Color IDLE_COLOR = new java.awt.Color(0x4c, 0xaf, 0x50);
-        private static final java.awt.Color BUSY_COLOR = new java.awt.Color(0xff, 0xa7, 0x26);
-        private static final java.awt.Color DEAD_COLOR = new java.awt.Color(0x9e, 0x9e, 0x9e);
-
-        private final ClaudeTerminalSession session;
-
-        StatusDotIcon(ClaudeTerminalSession session) {
-            this.session = session;
-        }
-
-        @Override
-        public void paintIcon(java.awt.Component c, java.awt.Graphics g, int x, int y) {
-            java.awt.Color color;
-            switch (session.getActivityState()) {
-                case BUSY:
-                    color = BUSY_COLOR;
-                    break;
-                case DEAD:
-                    color = DEAD_COLOR;
-                    break;
-                case IDLE:
-                default:
-                    color = IDLE_COLOR;
-                    break;
-            }
-            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
-            try {
-                g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
-                        java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-                g2.setColor(color);
-                g2.fillOval(x, y, SIZE, SIZE);
-            } finally {
-                g2.dispose();
-            }
-        }
-
-        @Override
-        public int getIconWidth() {
-            return SIZE;
-        }
-
-        @Override
-        public int getIconHeight() {
-            return SIZE;
         }
     }
 }

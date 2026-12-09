@@ -18,16 +18,12 @@ import org.openide.util.Utilities;
 /**
  * Opens a Claude session (not a plain shell) at the selected folder.
  * Mirrors {@link OpenTerminalHereAction} but with
- * {@link ClaudeTerminalSession.Mode#CLAUDE}, and registers in the same
- * context menus -- Projects, Files/Loaders folder, and Favorites -- plus
- * a global Ctrl+Alt+Shift+K shortcut.
+ * {@link ClaudeTerminalSession.Mode#CLAUDE}. Shown in the "Claude Code"
+ * submenu ({@link ClaudeCodeSubmenuAction}) and bound to Ctrl+Alt+Shift+K.
  */
 @ActionID(category = "Project", id = "org.openbeans.claude.netbeans.terminal.OpenClaudeTerminalHere")
 @ActionRegistration(displayName = "#CTL_OpenInClaudeCode", lazy = false)
 @ActionReferences({
-    @ActionReference(path = "Projects/Actions", position = 1750),
-    @ActionReference(path = "Loaders/folder/any/Actions", position = 1750),
-    @ActionReference(path = "Favorites/Actions", position = 1750),
     @ActionReference(path = "Shortcuts", name = "DAS-K")
 })
 public final class OpenClaudeTerminalHereAction extends AbstractAction implements ContextAwareAction {

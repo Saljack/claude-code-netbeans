@@ -12,6 +12,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -60,8 +61,12 @@ public final class ClaudeTerminalSession extends JPanel {
 
     private final File cwd;
     private final Mode mode;
+    private final String[] claudeArgs;
     private JediTermWidget widget;
-    private PtyProcess process;
+    private volatile PtyProcess process;
+    private volatile Mode runningMode;
+    private volatile String lastSessionId;
+    private boolean launchedOnce;
     private KeyEventDispatcher terminalKeyDispatcher;
 
     private volatile ActivityState activityState = ActivityState.IDLE;
@@ -73,9 +78,15 @@ public final class ClaudeTerminalSession extends JPanel {
     }
 
     public ClaudeTerminalSession(File cwd, Mode mode) {
+        this(cwd, mode, new String[0]);
+    }
+
+    /** {@code claudeArgs} are passed to every claude launch of this tab, e.g. {@code --resume <id>}. */
+    public ClaudeTerminalSession(File cwd, Mode mode, String... claudeArgs) {
         super(new BorderLayout());
         this.cwd = cwd;
         this.mode = mode;
+        this.claudeArgs = claudeArgs.clone();
         this.idleTimer = new Timer(IDLE_TIMEOUT_MS, e -> setActivityState(ActivityState.IDLE));
         this.idleTimer.setRepeats(false);
     }
@@ -130,6 +141,35 @@ public final class ClaudeTerminalSession extends JPanel {
         return mode;
     }
 
+    /** Whether this tab was opened by Fork Session. */
+    public boolean isFork() {
+        return Arrays.asList(claudeArgs).contains("--fork-session");
+    }
+
+    /** Session title as shown for this tab's session: forks get a suffix. */
+    String displayTitle(String title) {
+        return isFork() ? ClaudeSessions.forkTitle(title) : title;
+    }
+
+    /** Pid of this tab's running claude process, or -1. */
+    public long pid() {
+        PtyProcess p = process;
+        return runningMode == Mode.CLAUDE && p != null && p.isAlive() ? p.pid() : -1L;
+    }
+
+    /** Session loaded by this tab's running claude process, or null. Reads a file. */
+    public String currentSessionId() {
+        long pid = pid();
+        if (pid < 0) {
+            return null;
+        }
+        String id = ClaudeSessions.runningSessionId(pid);
+        if (id != null) {
+            lastSessionId = id;
+        }
+        return id;
+    }
+
     public void start() {
         startWith(mode);
     }
@@ -166,13 +206,15 @@ public final class ClaudeTerminalSession extends JPanel {
         revalidate();
         repaint();
         final JediTermWidget bound = widget;
+        final String[] args = claudeLaunchArgs(launchMode);
         RP.post(() -> {
             try {
                 Runnable activity = this::onTtyActivity;
                 ClaudeProcessLauncher.Launched launched = launchMode == Mode.SHELL
                         ? ClaudeProcessLauncher.launchShell(cwd, activity)
-                        : ClaudeProcessLauncher.launch(cwd, activity);
+                        : ClaudeProcessLauncher.launch(cwd, activity, args);
                 this.process = launched.process;
+                this.runningMode = launchMode;
                 SwingUtilities.invokeLater(() -> {
                     bound.setTtyConnector(launched.connector);
                     bound.start();
@@ -186,6 +228,24 @@ public final class ClaudeTerminalSession extends JPanel {
                 SwingUtilities.invokeLater(() -> showErrorPanel(ex.getMessage()));
             }
         });
+    }
+
+    /**
+     * The tab's own args on the first launch. A resumed or forked tab that
+     * is restarted resumes the session it had last, not the original one
+     * again (which for a fork would fork a second time).
+     */
+    private String[] claudeLaunchArgs(Mode launchMode) {
+        if (launchMode != Mode.CLAUDE) {
+            return new String[0];
+        }
+        boolean restart = launchedOnce;
+        launchedOnce = true;
+        String last = lastSessionId;
+        if (restart && claudeArgs.length > 0 && last != null) {
+            return new String[]{"--resume", last};
+        }
+        return claudeArgs;
     }
 
     private void installTerminalKeyDispatcher(JediTermWidget bound) {

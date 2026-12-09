@@ -37,9 +37,6 @@ import org.openide.windows.TopComponent;
 @ActionReferences({
     @ActionReference(path = "Menu/Tools", position = 1270),
     @ActionReference(path = "Editors/Popup", position = 1700),
-    @ActionReference(path = "Projects/Actions", position = 1752),
-    @ActionReference(path = "Loaders/folder/any/Actions", position = 1752),
-    @ActionReference(path = "Favorites/Actions", position = 1752),
     // Default keyboard shortcut: Ctrl+Alt+R (Cmd+Alt+R on Mac). The
     // "D-A-R" encoding is the NetBeans shortcut grammar -- D is the
     // platform default modifier (Ctrl on Linux/Win, Cmd on Mac), A is

@@ -44,8 +44,11 @@ public final class ClaudeProcessLauncher {
         return launch(cwd, null);
     }
 
-    public static Launched launch(File cwd, Runnable activityCallback) throws IOException {
-        return spawn(cwd, new String[]{resolveClaudeCommand()}, activityCallback);
+    public static Launched launch(File cwd, Runnable activityCallback, String... args) throws IOException {
+        String[] command = new String[args.length + 1];
+        command[0] = resolveClaudeCommand();
+        System.arraycopy(args, 0, command, 1, args.length);
+        return spawn(cwd, command, activityCallback);
     }
 
     public static Launched launchShell(File cwd) throws IOException {

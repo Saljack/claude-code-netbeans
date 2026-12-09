@@ -94,6 +94,17 @@ final class TerminalTargets {
         return active != null ? ownerOf(active.getLookup()) : null;
     }
 
+    /** The project selected in the lookup, or owning a selected file; null if none. */
+    static Target projectOf(Lookup lookup) {
+        for (Project p : lookup.lookupAll(Project.class)) {
+            Target t = toTarget(p);
+            if (t != null) {
+                return t;
+            }
+        }
+        return ownerOf(lookup);
+    }
+
     private static Target ownerOf(Lookup lookup) {
         for (DataObject dob : lookup.lookupAll(DataObject.class)) {
             Target t = toTarget(FileOwnerQuery.getOwner(dob.getPrimaryFile()));
@@ -110,7 +121,7 @@ final class TerminalTargets {
         return null;
     }
 
-    private static Target toTarget(Project project) {
+    static Target toTarget(Project project) {
         if (project == null) {
             return null;
         }
