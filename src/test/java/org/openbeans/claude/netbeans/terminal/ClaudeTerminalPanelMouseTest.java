@@ -4,7 +4,9 @@ import java.awt.Canvas;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
 import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClaudeTerminalPanelMouseTest {
@@ -71,15 +73,29 @@ class ClaudeTerminalPanelMouseTest {
     }
 
     @Test
-    void leavesPlainMiddleClickToApp() {
+    void pastesMiddleClickLocallyOnlyInClaudeTab() {
         // given
         MouseEvent press = mouseEvent(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON2, InputEvent.BUTTON2_DOWN_MASK);
 
         // when
         boolean appOnly = ClaudeTerminalPanel.isAppOnlyMouseAction(press, true);
+        boolean localOnly = ClaudeTerminalPanel.isLocalOnlyMouseAction(press, true);
 
         // then
-        assertTrue(appOnly);
+        assertFalse(appOnly);
+        assertTrue(localOnly);
+    }
+
+    @Test
+    void forwardsMiddleClickInShellTab() {
+        // given
+        MouseEvent press = mouseEvent(MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON2, InputEvent.BUTTON2_DOWN_MASK);
+
+        // when
+        boolean localOnly = ClaudeTerminalPanel.isLocalOnlyMouseAction(press, false);
+
+        // then
+        assertFalse(localOnly);
     }
 
     @Test
@@ -117,6 +133,46 @@ class ClaudeTerminalPanelMouseTest {
 
         // then
         assertTrue(appOnly);
+    }
+
+    @Test
+    void ordersBackwardDragByReadingOrder() {
+        // given
+        com.jediterm.core.compatibility.Point start = new com.jediterm.core.compatibility.Point(5, 3);
+        com.jediterm.core.compatibility.Point end = new com.jediterm.core.compatibility.Point(9, 1);
+
+        // when
+        com.jediterm.core.compatibility.Point[] ordered = ClaudeTerminalPanel.ordered(start, end);
+
+        // then
+        assertSame(end, ordered[0]);
+        assertSame(start, ordered[1]);
+    }
+
+    @Test
+    void ordersSameLineDragByColumn() {
+        // given
+        com.jediterm.core.compatibility.Point start = new com.jediterm.core.compatibility.Point(7, 2);
+        com.jediterm.core.compatibility.Point end = new com.jediterm.core.compatibility.Point(2, 2);
+
+        // when
+        com.jediterm.core.compatibility.Point[] ordered = ClaudeTerminalPanel.ordered(start, end);
+
+        // then
+        assertSame(end, ordered[0]);
+        assertSame(start, ordered[1]);
+    }
+
+    @Test
+    void includesCellUnderReleasePoint() {
+        // given
+        com.jediterm.core.compatibility.Point end = new com.jediterm.core.compatibility.Point(23, 4);
+
+        // when
+        com.jediterm.core.compatibility.Point inclusive = ClaudeTerminalPanel.inclusiveEnd(end);
+
+        // then
+        assertEquals(new com.jediterm.core.compatibility.Point(24, 4), inclusive);
     }
 
     private static MouseEvent mouseEvent(int id, int button, int modifiers) {

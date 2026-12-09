@@ -4,6 +4,7 @@ import com.jediterm.terminal.DefaultTerminalCopyPasteHandler;
 import com.jediterm.terminal.TerminalCopyPasteHandler;
 import com.jediterm.terminal.TextStyle;
 import com.jediterm.terminal.emulator.mouse.MouseMode;
+import com.jediterm.terminal.model.SelectionUtil;
 import com.jediterm.terminal.model.StyleState;
 import com.jediterm.terminal.model.TerminalLine;
 import com.jediterm.terminal.model.TerminalTextBuffer;
@@ -18,6 +19,7 @@ import com.jediterm.terminal.ui.settings.SettingsProvider;
 import java.awt.Cursor;
 import java.awt.Font;
 import java.awt.Toolkit;
+import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusEvent;
@@ -98,6 +100,10 @@ public class ClaudeTerminalPanel extends TerminalPanel {
     private volatile boolean mouseReporting;
 
     private volatile boolean leftDragToApp;
+
+    /** Cell where a left drag handed to the CLI started; null when none. */
+    private com.jediterm.core.compatibility.Point cliDragStart;
+    private boolean cliDragMoved;
 
     /** Text of the link under the last popup, or null. */
     private volatile String popupLinkText;
@@ -422,10 +428,12 @@ public class ClaudeTerminalPanel extends TerminalPanel {
 
     /**
      * forceActionOnMouseReporting() makes every mouse action local as well
-     * as remote. For the middle button that means a double paste: JediTerm
-     * pastes the primary selection and the CLI pastes it again on the
-     * forwarded click. Leave the middle button to the CLI while it reports
-     * the mouse; Shift+middle-click still pastes locally only.
+     * as remote. For the middle button that would mean a double paste in
+     * apps that paste on it themselves, so in shell tabs the middle button
+     * goes to the app while it reports the mouse. The Claude CLI does not
+     * paste on a middle click, so in Claude tabs JediTerm pastes the primary
+     * selection (which the CLI fills when it copies) and the click is not
+     * forwarded. Shift+middle-click always pastes locally only.
      * <p>
      * In Claude tabs plain left drags go to the CLI only: it keeps its own
      * selection across pages and copies it on release, while a parallel
@@ -441,6 +449,14 @@ public class ClaudeTerminalPanel extends TerminalPanel {
         return super.isLocalMouseAction(e);
     }
 
+    @Override
+    public boolean isRemoteMouseAction(MouseEvent e) {
+        if (isLocalOnlyMouseAction(e, leftDragToApp)) {
+            return false;
+        }
+        return super.isRemoteMouseAction(e);
+    }
+
     /** Set for Claude tabs, whose CLI copies its own selections. */
     public void setLeftDragToApp(boolean leftDragToApp) {
         this.leftDragToApp = leftDragToApp;
@@ -451,14 +467,110 @@ public class ClaudeTerminalPanel extends TerminalPanel {
             return false;
         }
         if (SwingUtilities.isMiddleMouseButton(e)) {
-            return true;
+            return !leftDragToApp;
         }
         return leftDragToApp
                 && SwingUtilities.isLeftMouseButton(e) && !e.isControlDown() && !e.isMetaDown();
     }
 
+    /** Middle-click paste in Claude tabs is done by JediTerm alone. */
+    static boolean isLocalOnlyMouseAction(MouseEvent e, boolean claudeTab) {
+        return claudeTab && SwingUtilities.isMiddleMouseButton(e);
+    }
+
+    /**
+     * The CLI draws its own selection and copies it only on Ctrl+C. To keep
+     * the Linux convention (selection -> primary, Ctrl+C -> clipboard), a
+     * left drag handed to the CLI puts the dragged screen text into the
+     * primary selection only. Only the visible screen is read, so a drag
+     * that scrolls the CLI is cut at the page edge.
+     */
+    private void trackCliSelection(MouseEvent e) {
+        if (!leftDragToApp || !mouseReporting || !isAppOnlyMouseAction(e, true)) {
+            if (e.getID() == MouseEvent.MOUSE_PRESSED) {
+                cliDragStart = null;
+            }
+            return;
+        }
+        switch (e.getID()) {
+            case MouseEvent.MOUSE_PRESSED -> {
+                cliDragStart = cellAt(e);
+                cliDragMoved = false;
+            }
+            case MouseEvent.MOUSE_DRAGGED -> cliDragMoved = cliDragStart != null;
+            case MouseEvent.MOUSE_RELEASED -> {
+                com.jediterm.core.compatibility.Point start = cliDragStart;
+                cliDragStart = null;
+                if (start != null && cliDragMoved) {
+                    com.jediterm.core.compatibility.Point end = cellAt(e);
+                    if (end != null) {
+                        setPrimarySelection(start, end);
+                    }
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    private com.jediterm.core.compatibility.Point cellAt(MouseEvent e) {
+        if (panelToCharCoordsMethod == null) {
+            return null;
+        }
+        try {
+            return (com.jediterm.core.compatibility.Point) panelToCharCoordsMethod.invoke(this, e.getPoint());
+        } catch (ReflectiveOperationException | RuntimeException ex) {
+            LOGGER.log(Level.FINE, "Could not resolve cell under mouse", ex);
+            return null;
+        }
+    }
+
+    private void setPrimarySelection(com.jediterm.core.compatibility.Point a,
+            com.jediterm.core.compatibility.Point b) {
+
+        com.jediterm.core.compatibility.Point[] ordered = ordered(a, b);
+        if (ordered[0].equals(ordered[1])) {
+            return;
+        }
+        String text;
+        TerminalTextBuffer buffer = getTerminalTextBuffer();
+        buffer.lock();
+        try {
+            text = SelectionUtil.getSelectionText(ordered[0], inclusiveEnd(ordered[1]), buffer);
+        } finally {
+            buffer.unlock();
+        }
+        text = stripTrailingWhitespace(text);
+        Clipboard selection = Toolkit.getDefaultToolkit().getSystemSelection();
+        if (selection != null && !text.isEmpty()) {
+            selection.setContents(new StringSelection(text), null);
+        }
+    }
+
+    /** The CLI highlights the end cell too; SelectionUtil stops before it. */
+    static com.jediterm.core.compatibility.Point inclusiveEnd(com.jediterm.core.compatibility.Point end) {
+        return new com.jediterm.core.compatibility.Point(end.x + 1, end.y);
+    }
+
+    /** Start and end of a drag in reading order. */
+    static com.jediterm.core.compatibility.Point[] ordered(com.jediterm.core.compatibility.Point a,
+            com.jediterm.core.compatibility.Point b) {
+
+        boolean aFirst = a.y < b.y || (a.y == b.y && a.x <= b.x);
+        return aFirst
+                ? new com.jediterm.core.compatibility.Point[]{a, b}
+                : new com.jediterm.core.compatibility.Point[]{b, a};
+    }
+
+    @Override
+    protected void processMouseMotionEvent(MouseEvent e) {
+        trackCliSelection(e);
+        super.processMouseMotionEvent(e);
+    }
+
     @Override
     protected void processMouseEvent(MouseEvent e) {
+        trackCliSelection(e);
         if (SwingUtilities.isRightMouseButton(e)) {
             lastRightClick = e;
         }
