@@ -1,6 +1,5 @@
 package org.openbeans.claude.netbeans.tools;
 
-import java.io.File;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.netbeans.api.project.FileOwnerQuery;
@@ -12,7 +11,6 @@ import org.openbeans.claude.netbeans.tools.params.Editor;
 import java.util.ArrayList;
 import java.util.List;
 import org.openide.filesystems.FileObject;
-import org.openide.filesystems.FileUtil;
 import org.openide.loaders.DataObject;
 import org.openide.windows.TopComponent;
 import org.openide.windows.WindowManager;

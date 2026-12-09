@@ -14,11 +14,15 @@ This module pins **Java 21** (`maven.compiler.release=21`). The NetBeans Platfor
 
 ```bash
 mvn clean package          # builds target/claude-code-netbeans-<version>.nbm
-mvn clean install nbm:run-ide   # launches a dev NetBeans with the plugin installed
+mvn install nbm:cluster nbm:run-ide   # launches a dev NetBeans with the plugin installed
 mvn test                   # JUnit 5 (jupiter) + Mockito, via surefire
 mvn test -Dtest=CloseTabTest                       # single test class
 mvn test -Dtest=CloseTabTest#methodName            # single test method
 ```
+
+`nbm:run-ide` needs two user properties, best kept in a profile in `~/.m2/settings.xml`: `netbeans.installation` (path to a local NetBeans install) and optionally `netbeans.userdir` (a persistent userdir outside `target/`, so `mvn clean` doesn't reset the dev IDE's settings and re-trigger the "import settings?" dialog on every start). The dev IDE writes its own `~/.claude/ide/{port}.lock`, so a WebSocket client can drive its MCP server directly for end-to-end testing.
+
+Note: some tests assert on `System.getenv()`-derived behavior; when the build itself runs inside an embedded Claude terminal, `CLAUDE_CODE_SSE_PORT`/`ENABLE_IDE_INTEGRATION` are inherited from the IDE — `buildEnvironment` strips them when no MCP server is running, which is also what the tests expect.
 
 The NetBeans Platform artifacts come from a dedicated repository declared in `pom.xml` (netbeans.osuosl.org), not Maven Central.
 
@@ -72,6 +76,8 @@ Flow:
 5. `componentClosed()` calls `process.destroy()` and `widget.close()`.
 
 To override the CLI path during development, set the JVM system property `claude.code.cli` (e.g. `-J-Dclaude.code.cli=/path/to/claude` in `etc/netbeans.conf`).
+
+IDE shortcuts vs. the terminal: `TerminalPanel.processKeyEvent` in JediTerm consumes every key event and never calls `super`, so Swing's key-binding chain -- and with it every NetBeans global shortcut -- is dead while the terminal has focus. `ClaudeTerminalPanel` overrides `processKeyEvent` and, for the keystrokes listed in `terminal.keys.ide` (Options > Claude Code, default `Ctrl+O`), resolves the bound action from the global `Keymap` in the default lookup and invokes it instead of writing to the PTY. The KEY_TYPED/KEY_RELEASED events that follow a handed-off press are swallowed too, otherwise the control character still reaches the CLI. If a listed keystroke has no enabled IDE action, it falls through to the terminal.
 
 Native libraries: pty4j ships per-platform `.so`/`.dylib`/`.dll` inside its JAR and extracts them at runtime. The `nbm-maven-plugin` auto-bundles the pty4j JAR into `modules/ext/`, so resource loading works out of the box. If extraction fails on a hardened filesystem, set `-Dpty4j.preferred.native.folder=/some/writable/dir` in `etc/netbeans.conf`.
 

@@ -1,5 +1,6 @@
 package org.openbeans.claude.netbeans.tools;
 
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
@@ -55,5 +56,13 @@ public class DiffTabTracker {
      */
     public static boolean isTracked(String tabName) {
         return pendingDiffs.containsKey(tabName);
+    }
+
+    /**
+     * Snapshot of the names of all diff tabs currently pending.
+     * @return a copy of the tracked tab names
+     */
+    public static Set<String> trackedTabNames() {
+        return Set.copyOf(pendingDiffs.keySet());
     }
 }

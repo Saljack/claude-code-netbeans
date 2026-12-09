@@ -8,9 +8,8 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
-import org.openide.awt.ActionID;
-import org.openide.awt.ActionReference;
 import org.openide.util.NbBundle;
+import org.openide.windows.Mode;
 import org.openide.windows.TopComponent;
 import org.openide.windows.WindowManager;
 
@@ -18,16 +17,12 @@ import org.openide.windows.WindowManager;
         preferredID = ClaudeTerminalTopComponent.PREFERRED_ID,
         persistenceType = TopComponent.PERSISTENCE_NEVER
 )
-@TopComponent.Registration(mode = "output", openAtStartup = false)
-@ActionID(category = "Tools", id = "org.openbeans.claude.netbeans.terminal.OpenClaudeTerminal")
-@ActionReference(path = "Menu/Tools", position = 1250)
-@TopComponent.OpenActionRegistration(
-        displayName = "#CTL_OpenClaudeTerminal",
-        preferredID = ClaudeTerminalTopComponent.PREFERRED_ID
-)
+@TopComponent.Registration(mode = ClaudeTerminalTopComponent.OUTPUT_MODE, openAtStartup = false)
 public final class ClaudeTerminalTopComponent extends TopComponent {
 
     public static final String PREFERRED_ID = "ClaudeTerminalTC";
+
+    static final String OUTPUT_MODE = "output";
 
     private final JTabbedPane tabs = new JTabbedPane();
     private JPanel pseudoTabPlaceholder;
@@ -115,12 +110,41 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         }
     }
 
+    /**
+     * @return the currently selected Claude session in the tab pane, or
+     *         {@code null} if no real tab is selected (only the
+     *         placeholder "+" tab exists).
+     */
+    public ClaudeTerminalSession getCurrentSession() {
+        Component selected = tabs.getSelectedComponent();
+        return (selected instanceof ClaudeTerminalSession) ? (ClaudeTerminalSession) selected : null;
+    }
+
     public static ClaudeTerminalTopComponent findInstance() {
         TopComponent win = WindowManager.getDefault().findTopComponent(PREFERRED_ID);
         if (win instanceof ClaudeTerminalTopComponent) {
             return (ClaudeTerminalTopComponent) win;
         }
         return null;
+    }
+
+    @Override
+    public void open() {
+        // The @TopComponent.Registration(mode = "output") declaration only
+        // controls the initial placement. NetBeans then persists the actual
+        // mode in its window-system XML, independent of PERSISTENCE_NEVER --
+        // so once the TC has been associated with another mode (accidental
+        // drag, layout migration, corrupted state) it keeps reopening there,
+        // sometimes inside the editor area. Force-dock into "output" on every
+        // closed -> open transition so the terminal reliably lands in the
+        // bottom panel.
+        if (!isOpened()) {
+            Mode output = WindowManager.getDefault().findMode(OUTPUT_MODE);
+            if (output != null) {
+                output.dockInto(this);
+            }
+        }
+        super.open();
     }
 
     @Override

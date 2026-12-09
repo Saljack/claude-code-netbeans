@@ -1,7 +1,6 @@
 package org.openbeans.claude.netbeans.tools;
 
 import java.io.File;
-import java.util.logging.Level;
 import java.util.logging.Logger;
 import org.openbeans.claude.netbeans.NbUtils;
 import org.openbeans.claude.netbeans.tools.params.OpenFileParams;
@@ -43,11 +42,15 @@ public class OpenFile implements Tool<OpenFileParams, String> {
                 throw new SecurityException("File open denied: Path is not within any open project directory: " + filePath);
             }
             
-            File file = new File(filePath);
+            File file = FileUtil.normalizeFile(new File(filePath));
             if (!file.exists()) {
                 throw new IllegalArgumentException("File does not exist: " + filePath);
             }
-            
+
+            // The file may have just been created externally (by the
+            // Claude CLI); refresh the parent directory so masterfs sees
+            // it, otherwise toFileObject returns null for fresh files.
+            FileUtil.refreshFor(file.getParentFile());
             FileObject fileObject = FileUtil.toFileObject(file);
             if (fileObject != null) {
                 DataObject dataObject = DataObject.find(fileObject);

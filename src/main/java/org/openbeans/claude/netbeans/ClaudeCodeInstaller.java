@@ -31,17 +31,77 @@ public class ClaudeCodeInstaller extends ModuleInstall implements PropertyChange
     @Override
     public void restored() {
         LOGGER.info("Claude Code NetBeans plugin is starting up...");
-        
+
+        quietJettyWebSocketNoise();
+
         // Initialize components
         initializeComponents();
-        
+
         // Start the MCP server
         startMCPServer();
-        
+
         // Listen for project changes to update lock file
          OpenProjects.getDefault().addPropertyChangeListener(this);
-        
+
         LOGGER.info("Claude Code NetBeans plugin started successfully");
+    }
+
+    /**
+     * Suppress NetBeans' modal warning dialog for the benign
+     * {@link java.nio.channels.ClosedChannelException} that Jetty logs
+     * on every Claude CLI exit (Ctrl+C, /exit, tab close) -- the client
+     * tears the socket down without a proper close frame, Jetty logs
+     * the trace at SEVERE, and NetBeans' root-logger dialog handler
+     * pops a "Warning" modal even though we already handle the close in
+     * {@link MCPWebSocketHandler#onWebSocketClose}.
+     * <p>
+     * The dialog is fired by a {@link java.util.logging.Handler}
+     * attached to the JUL root logger. JUL doesn't apply parent-logger
+     * filters to records propagated upward -- it only invokes the
+     * parent's handlers -- so a filter on the Jetty logger doesn't
+     * help. We wrap every existing root handler with a filter that
+     * drops records whose {@code thrown} is (or wraps) a
+     * ClosedChannelException; every other error still passes.
+     */
+    private static void quietJettyWebSocketNoise() {
+        // Route 1: filter at every Handler attached to the JUL root
+        // logger -- catches all SEVERE records logged via
+        // Logger.log(...).
+        java.util.logging.Logger root = java.util.logging.Logger.getLogger("");
+        for (java.util.logging.Handler h : root.getHandlers()) {
+            java.util.logging.Filter existing = h.getFilter();
+            h.setFilter(record -> {
+                if (isClosedChannel(record.getThrown())) {
+                    return false;
+                }
+                return existing == null || existing.isLoggable(record);
+            });
+        }
+
+        // Route 2: Jetty's WebSocketCoreSession.onEof rethrows the
+        // ClosedChannelException into its threadpool, where NetBeans'
+        // default UncaughtExceptionHandler turns it into the dialog.
+        // Delegate to the previous handler for anything that isn't
+        // ClosedChannelException.
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, ex) -> {
+            if (isClosedChannel(ex)) {
+                return;
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, ex);
+            }
+        });
+    }
+
+    private static boolean isClosedChannel(Throwable t) {
+        while (t != null) {
+            if (t instanceof java.nio.channels.ClosedChannelException) {
+                return true;
+            }
+            t = t.getCause();
+        }
+        return false;
     }
     
     /**

@@ -2,6 +2,7 @@ package org.openbeans.claude.netbeans.terminal;
 
 import com.jediterm.terminal.TtyConnector;
 import com.jediterm.terminal.ui.JediTermWidget;
+import com.jediterm.terminal.ui.TerminalPanel;
 import com.pty4j.PtyProcess;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
@@ -11,12 +12,16 @@ import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import org.openide.util.NbBundle;
 import org.openide.util.RequestProcessor;
 
@@ -26,6 +31,30 @@ public final class ClaudeTerminalSession extends JPanel {
         CLAUDE, SHELL
     }
 
+    /**
+     * Coarse activity state surfaced on the tab header as a colored dot.
+     * BUSY -- the CLI just produced output, i.e. is doing work.
+     * IDLE -- no output for a short while; the CLI is at its prompt
+     * waiting for input.
+     * DEAD -- the underlying PTY process exited.
+     */
+    public enum ActivityState {
+        IDLE, BUSY, DEAD
+    }
+
+    /**
+     * Inactivity window before BUSY collapses back to IDLE. Tuned to be
+     * short enough that the dot pulses convincingly during streaming
+     * output but long enough not to thrash on each character.
+     */
+    private static final int IDLE_TIMEOUT_MS = 400;
+
+    /** ^W -- readline unix-word-rubout, i.e. delete the word before the cursor. */
+    private static final String DELETE_WORD_LEFT = "\u0017";
+
+    /** ESC d -- readline kill-word, i.e. delete the word after the cursor. */
+    private static final String DELETE_WORD_RIGHT = "\u001bd";
+
     private static final Logger LOGGER = Logger.getLogger(ClaudeTerminalSession.class.getName());
     private static final RequestProcessor RP = new RequestProcessor("ClaudeTerminalSession", 4, true);
 
@@ -33,7 +62,11 @@ public final class ClaudeTerminalSession extends JPanel {
     private final Mode mode;
     private JediTermWidget widget;
     private PtyProcess process;
-    private KeyEventDispatcher shiftEnterDispatcher;
+    private KeyEventDispatcher terminalKeyDispatcher;
+
+    private volatile ActivityState activityState = ActivityState.IDLE;
+    private final List<Consumer<ActivityState>> stateListeners = new CopyOnWriteArrayList<>();
+    private final Timer idleTimer;
 
     public ClaudeTerminalSession(File cwd) {
         this(cwd, Mode.CLAUDE);
@@ -43,6 +76,50 @@ public final class ClaudeTerminalSession extends JPanel {
         super(new BorderLayout());
         this.cwd = cwd;
         this.mode = mode;
+        this.idleTimer = new Timer(IDLE_TIMEOUT_MS, e -> setActivityState(ActivityState.IDLE));
+        this.idleTimer.setRepeats(false);
+    }
+
+    public ActivityState getActivityState() {
+        return activityState;
+    }
+
+    public void addStateListener(Consumer<ActivityState> listener) {
+        stateListeners.add(listener);
+    }
+
+    public void removeStateListener(Consumer<ActivityState> listener) {
+        stateListeners.remove(listener);
+    }
+
+    private void setActivityState(ActivityState next) {
+        if (next == activityState) {
+            return;
+        }
+        activityState = next;
+        for (Consumer<ActivityState> l : stateListeners) {
+            try {
+                l.accept(next);
+            } catch (RuntimeException ex) {
+                LOGGER.log(Level.FINE, "State listener threw", ex);
+            }
+        }
+    }
+
+    /**
+     * Invoked on the JediTerm PTY reader thread whenever the CLI emits
+     * output. We flip to BUSY and (re)start a one-shot idle timer; if no
+     * more output arrives within IDLE_TIMEOUT_MS the timer collapses us
+     * back to IDLE.
+     */
+    private void onTtyActivity() {
+        SwingUtilities.invokeLater(() -> {
+            if (activityState == ActivityState.DEAD) {
+                return;
+            }
+            setActivityState(ActivityState.BUSY);
+            idleTimer.restart();
+        });
     }
 
     public File getCwd() {
@@ -69,22 +146,38 @@ public final class ClaudeTerminalSession extends JPanel {
             }
         }
         removeAll();
-        widget = new JediTermWidget(120, 32, new ClaudeTerminalSettings());
+        // Re-arm the activity indicator in case we are restarting after
+        // the process previously exited.
+        setActivityState(ActivityState.IDLE);
+        idleTimer.stop();
+        widget = new ClaudeJediTermWidget(120, 32, new ClaudeTerminalSettings());
+        if (widget.getTerminalPanel() instanceof ClaudeTerminalPanel panel) {
+            panel.setLeftDragToApp(launchMode == Mode.CLAUDE);
+        }
+        // Detect file paths printed in the terminal and turn them into
+        // Ctrl+clickable links that open in the NetBeans editor.
+        // Pass cwd so relative paths (the common case in CLI output) get
+        // resolved against the session's working directory.
+        widget.addHyperlinkFilter(new FilePathHyperlinkFilter(cwd));
+        // http/https URLs go to the system browser via NetBeans'
+        // URLDisplayer.
+        widget.addHyperlinkFilter(new HttpLinkHyperlinkFilter());
         add(widget, BorderLayout.CENTER);
         revalidate();
         repaint();
         final JediTermWidget bound = widget;
         RP.post(() -> {
             try {
+                Runnable activity = this::onTtyActivity;
                 ClaudeProcessLauncher.Launched launched = launchMode == Mode.SHELL
-                        ? ClaudeProcessLauncher.launchShell(cwd)
-                        : ClaudeProcessLauncher.launch(cwd);
+                        ? ClaudeProcessLauncher.launchShell(cwd, activity)
+                        : ClaudeProcessLauncher.launch(cwd, activity);
                 this.process = launched.process;
                 SwingUtilities.invokeLater(() -> {
                     bound.setTtyConnector(launched.connector);
                     bound.start();
                     bound.requestFocusInWindow();
-                    installShiftEnterDispatcher(bound);
+                    installTerminalKeyDispatcher(bound);
                 });
                 launched.process.onExit().thenRun(()
                         -> SwingUtilities.invokeLater(() -> onProcessExited(launchMode)));
@@ -95,56 +188,185 @@ public final class ClaudeTerminalSession extends JPanel {
         });
     }
 
-    private void installShiftEnterDispatcher(JediTermWidget bound) {
-        // Claude Code interprets backslash followed by CR as a multi-line
-        // continuation (the same trick its /terminal-setup wires up in
-        // iTerm2/Terminal.app). Intercept Shift+Enter via the global
-        // KeyboardFocusManager because JediTerm processes Enter at a layer
-        // that bypasses Swing's InputMap and KeyListener dispatch.
+    private void installTerminalKeyDispatcher(JediTermWidget bound) {
+        // When the embedded terminal has focus we want it to behave like a
+        // real terminal emulator: keystrokes belong to the running CLI, not
+        // to the surrounding IDE. NetBeans' frame-level keymap (global
+        // WHEN_IN_FOCUSED_WINDOW bindings, menu accelerators) otherwise
+        // intercepts combos like Alt+Shift+T before JediTerm ever sees them,
+        // which breaks shortcuts the embedded Claude CLI relies on.
+        //
+        // The dispatcher consumes every key event whose focus owner sits
+        // inside our terminal and re-delivers it to the JediTerm panel via
+        // KeyboardFocusManager.redispatchEvent. That path runs the panel's
+        // own KeyListener/InputMap but skips the JFrame's global maps, so
+        // the CLI receives the key while IDE shortcuts stay silent for as
+        // long as the terminal has focus.
         KeyboardFocusManager kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-        if (shiftEnterDispatcher != null) {
-            kfm.removeKeyEventDispatcher(shiftEnterDispatcher);
+        if (terminalKeyDispatcher != null) {
+            kfm.removeKeyEventDispatcher(terminalKeyDispatcher);
         }
-        shiftEnterDispatcher = (KeyEvent e) -> {
-            if (e.getKeyCode() != KeyEvent.VK_ENTER) {
-                return false;
-            }
-            if (!e.isShiftDown() || e.isControlDown() || e.isAltDown() || e.isMetaDown()) {
-                return false;
-            }
+        terminalKeyDispatcher = (KeyEvent e) -> {
             if (widget == null || e.getComponent() == null) {
                 return false;
             }
-            if (!SwingUtilities.isDescendingFrom(e.getComponent(), widget)) {
+            // Scope to the TerminalPanel subtree only. The widget also
+            // hosts JediTerm's search box (Ctrl+F) as a sibling on the
+            // inner JLayeredPane -- if we intercept events there, the
+            // search component's own KeyAdapter never sees ESC (close),
+            // Enter (next match), or Up/Down (prev/next), and the find
+            // dialog becomes unclosable.
+            TerminalPanel terminalPanel = widget.getTerminalPanel();
+            if (terminalPanel == null
+                    || !SwingUtilities.isDescendingFrom(e.getComponent(), terminalPanel)) {
                 return false;
             }
-            if (e.getID() == KeyEvent.KEY_PRESSED) {
-                TtyConnector connector = widget.getTtyConnector();
-                if (connector != null) {
-                    try {
-                        connector.write("\\\r");
-                    } catch (IOException ex) {
-                        LOGGER.log(Level.FINE, "Failed to send Shift+Enter sequence", ex);
-                    }
+
+            // Shift+Enter is special: Claude Code reads backslash + CR as a
+            // multi-line continuation (the same trick its /terminal-setup
+            // wires up in iTerm2/Terminal.app), and JediTerm would otherwise
+            // submit the line. Write the literal sequence to the PTY.
+            if (e.getKeyCode() == KeyEvent.VK_ENTER
+                    && e.isShiftDown() && !e.isControlDown() && !e.isAltDown() && !e.isMetaDown()) {
+                if (e.getID() == KeyEvent.KEY_PRESSED) {
+                    writeToTty("\\\r", "Shift+Enter");
                 }
+                return true;
             }
-            // Consume all three event ids (PRESSED, RELEASED, TYPED) for the
-            // Shift+Enter combo so JediTerm's default Enter handling does not
-            // also fire.
+
+            // Shift+Insert: X11 convention -- paste the PRIMARY selection
+            // (the X "highlight" buffer), falling back to the regular
+            // clipboard on platforms without a primary selection.
+            // JediTerm doesn't bind this combo by default, so we handle
+            // it ourselves and write the bytes straight to the PTY.
+            if (e.getKeyCode() == KeyEvent.VK_INSERT
+                    && e.isShiftDown() && !e.isControlDown() && !e.isAltDown() && !e.isMetaDown()) {
+                if (e.getID() == KeyEvent.KEY_PRESSED) {
+                    pastePrimarySelection();
+                }
+                return true;
+            }
+
+            // Pure modifier presses don't carry input and aren't bound to
+            // IDE actions; let them flow so JediTerm tracks modifier state.
+            int code = e.getKeyCode();
+            if (code == KeyEvent.VK_SHIFT || code == KeyEvent.VK_CONTROL
+                    || code == KeyEvent.VK_ALT || code == KeyEvent.VK_ALT_GRAPH
+                    || code == KeyEvent.VK_META) {
+                return false;
+            }
+
+            // Ctrl+Backspace / Ctrl+Delete. JediTerm's key encoder has no
+            // entry for these combos and falls back to the unmodified key,
+            // so the CLI just sees DEL / ESC[3~ and erases a single
+            // character. Emit the sequences VS Code's terminal binds to
+            // them -- ^W (delete word left) and ESC d (delete word right),
+            // both standard readline word-kill bindings the CLI honours.
+            if (e.isControlDown() && !e.isAltDown() && !e.isMetaDown()
+                    && (code == KeyEvent.VK_BACK_SPACE || code == KeyEvent.VK_DELETE)) {
+                if (e.getID() == KeyEvent.KEY_PRESSED) {
+                    boolean back = code == KeyEvent.VK_BACK_SPACE;
+                    writeToTty(back ? DELETE_WORD_LEFT : DELETE_WORD_RIGHT,
+                            back ? "Ctrl+Backspace" : "Ctrl+Delete");
+                }
+                return true;
+            }
+
+            // Alt+letter is the xterm "Meta" prefix and is how the embedded
+            // Claude CLI binds expand (Alt+Shift+T) and friends. JediTerm's
+            // KEY_TYPED handler writes the bare character and drops the Alt
+            // modifier, so emit the ESC + char byte sequence ourselves and
+            // consume all three event ids for the combo.
+            if (e.isAltDown() && !e.isControlDown() && !e.isMetaDown()
+                    && code >= KeyEvent.VK_A && code <= KeyEvent.VK_Z) {
+                if (e.getID() == KeyEvent.KEY_PRESSED) {
+                    char ch = (char) (e.isShiftDown() ? code : (code + ('a' - 'A')));
+                    writeToTty("" + ch, "Alt+" + (e.isShiftDown() ? "Shift+" : "") + ch);
+                }
+                return true;
+            }
+
+            kfm.redispatchEvent(terminalPanel, e);
             return true;
         };
-        kfm.addKeyEventDispatcher(shiftEnterDispatcher);
+        kfm.addKeyEventDispatcher(terminalKeyDispatcher);
     }
 
-    private void uninstallShiftEnterDispatcher() {
-        if (shiftEnterDispatcher != null) {
+    /**
+     * Type text into the CLI as if the user had pasted it. Used by the
+     * "Reference in Claude Code" action to drop {@code @path} tokens at
+     * the cursor. Routes through {@link #writeToTty} so the bytes hit
+     * the PTY exactly like any other input.
+     */
+    public void pasteText(String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        writeToTty(text, "pasteText");
+    }
+
+    private void writeToTty(String sequence, String label) {
+        if (widget == null) {
+            return;
+        }
+        TtyConnector connector = widget.getTtyConnector();
+        if (connector == null) {
+            return;
+        }
+        try {
+            connector.write(sequence);
+        } catch (IOException ex) {
+            LOGGER.log(Level.FINE, "Failed to send " + label + " sequence", ex);
+        }
+    }
+
+    /**
+     * Paste the X11 primary selection (the buffer that holds whatever
+     * was last highlighted), falling back to the regular clipboard on
+     * non-X11 platforms or when the selection is empty. The bytes are
+     * written straight to the PTY so the running CLI sees them as
+     * normal stdin input.
+     */
+    private void pastePrimarySelection() {
+        java.awt.Toolkit toolkit = java.awt.Toolkit.getDefaultToolkit();
+        java.awt.datatransfer.Clipboard selection = toolkit.getSystemSelection();
+        String text = readClipboardText(selection);
+        if (text == null || text.isEmpty()) {
+            text = readClipboardText(toolkit.getSystemClipboard());
+        }
+        if (text != null && !text.isEmpty()) {
+            writeToTty(text, "Shift+Insert");
+        }
+    }
+
+    private static String readClipboardText(java.awt.datatransfer.Clipboard clipboard) {
+        if (clipboard == null) {
+            return null;
+        }
+        try {
+            if (clipboard.isDataFlavorAvailable(java.awt.datatransfer.DataFlavor.stringFlavor)) {
+                Object data = clipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor);
+                if (data instanceof String) {
+                    return (String) data;
+                }
+            }
+        } catch (Exception ignored) {
+            // Clipboard read can fail under contention; treat as no-data.
+        }
+        return null;
+    }
+
+    private void uninstallTerminalKeyDispatcher() {
+        if (terminalKeyDispatcher != null) {
             KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                    .removeKeyEventDispatcher(shiftEnterDispatcher);
-            shiftEnterDispatcher = null;
+                    .removeKeyEventDispatcher(terminalKeyDispatcher);
+            terminalKeyDispatcher = null;
         }
     }
 
     private void onProcessExited(Mode exitedMode) {
+        idleTimer.stop();
+        setActivityState(ActivityState.DEAD);
         if (exitedMode == Mode.CLAUDE) {
             // Claude exited (e.g. user pressed double-Esc): drop into a shell at
             // the same cwd instead of showing a restart panel.
@@ -155,7 +377,7 @@ public final class ClaudeTerminalSession extends JPanel {
     }
 
     public void dispose() {
-        uninstallShiftEnterDispatcher();
+        uninstallTerminalKeyDispatcher();
         if (process != null && process.isAlive()) {
             try {
                 process.destroy();

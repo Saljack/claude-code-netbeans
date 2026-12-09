@@ -6,7 +6,6 @@ import org.eclipse.jetty.websocket.api.Session;
 import org.eclipse.jetty.websocket.api.WebSocketAdapter;
 import org.eclipse.jetty.websocket.api.annotations.WebSocket;
 
-import java.io.IOException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -30,29 +29,33 @@ public class MCPWebSocketHandler extends WebSocketAdapter {
     @Override
     public void onWebSocketConnect(Session session) {
         super.onWebSocketConnect(session);
-        LOGGER.log(Level.INFO, "Claude Code connected via WebSocket from {0}", 
+        LOGGER.log(Level.INFO, "Claude Code connected via WebSocket from {0}",
                   session.getRemoteAddress());
-        
-        // Register this session with the MCP handler
-        mcpHandler.setWebSocketSession(session);
+
+        // Register this session with the MCP handler. Multiple Claude
+        // tabs can be open simultaneously; each one gets its own session
+        // so async tool responses (e.g. diff approve/decline) can be
+        // routed back to the tab that asked.
+        mcpHandler.addWebSocketSession(session);
     }
-    
+
     @Override
     public void onWebSocketText(String message) {
         try {
             LOGGER.log(Level.FINE, "Received MCP message: {0}", message);
-            
+
             // Parse the JSON-RPC message
             JsonNode messageNode = objectMapper.readTree(message);
-            
+
             // Extract ID if present (for error responses)
             Integer requestId = null;
             if (messageNode.has("id") && !messageNode.get("id").isNull()) {
                 requestId = messageNode.get("id").asInt();
             }
-            
-            // Process the MCP message
-            String response = mcpHandler.handleMessage(messageNode);
+
+            // Process the MCP message, threading the originating session
+            // through so async replies land on the correct tab.
+            String response = mcpHandler.handleMessage(messageNode, getSession());
             
             // Send response back if there is one
             if (response != null && getSession() != null && getSession().isOpen()) {
@@ -81,12 +84,13 @@ public class MCPWebSocketHandler extends WebSocketAdapter {
     
     @Override
     public void onWebSocketClose(int statusCode, String reason) {
+        Session session = getSession();
         super.onWebSocketClose(statusCode, reason);
-        LOGGER.log(Level.INFO, "Claude Code WebSocket connection closed: {0} - {1}", 
+        LOGGER.log(Level.INFO, "Claude Code WebSocket connection closed: {0} - {1}",
                   new Object[]{statusCode, reason});
-        
-        // Unregister this session
-        mcpHandler.setWebSocketSession(null);
+
+        // Unregister this session only (other tabs stay alive).
+        mcpHandler.removeWebSocketSession(session);
     }
     
     @Override

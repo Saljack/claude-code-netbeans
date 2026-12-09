@@ -2,14 +2,17 @@ package org.openbeans.claude.netbeans.terminal;
 
 import java.awt.Component;
 import java.awt.Font;
+import java.awt.GraphicsEnvironment;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.beans.PropertyEditor;
 import java.beans.PropertyEditorManager;
 import java.io.File;
+import java.util.Arrays;
 import java.util.prefs.Preferences;
 import javax.swing.BorderFactory;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -25,12 +28,16 @@ import org.openide.util.NbBundle;
 
 final class ClaudeCodeOptionsPanel extends JPanel {
 
+    private static final String FALLBACK_AUTO_SENTINEL = "__auto__";
+
     private final ClaudeCodeOptionsPanelController controller;
     private JComboBox<String> themeCombo;
     private JLabel fontLabel;
     private JButton fontButton;
+    private JComboBox<String> fallbackFontCombo;
     private JTextField cliPathField;
     private JButton cliPathBrowse;
+    private JTextField ideKeysField;
 
     private String currentFontFamily;
     private int currentFontSize;
@@ -68,6 +75,24 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         fontButton = new JButton(NbBundle.getMessage(ClaudeCodeOptionsPanel.class, "OptionsLabel_ChooseFont"));
         fontButton.addActionListener(e -> openFontChooser());
 
+        // Fallback font combo: "(Auto detect)" plus every installed family.
+        // Auto stores an empty preference, which triggers the runtime
+        // probe in ClaudeTerminalSettings.detectFallbackFontFamily().
+        fallbackFontCombo = new JComboBox<>(buildFallbackFontModel());
+        fallbackFontCombo.setEditable(true);
+        fallbackFontCombo.setRenderer(new javax.swing.DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value,
+                    int index, boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (FALLBACK_AUTO_SENTINEL.equals(value)) {
+                    setText(NbBundle.getMessage(ClaudeCodeOptionsPanel.class, "OptionsValue_FallbackAuto"));
+                }
+                return this;
+            }
+        });
+        fallbackFontCombo.addActionListener(e -> controller.markChanged());
+
         cliPathField = new JTextField();
         cliPathField.getDocument().addDocumentListener(new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { controller.markChanged(); }
@@ -76,6 +101,14 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         });
         cliPathBrowse = new JButton(NbBundle.getMessage(ClaudeCodeOptionsPanel.class, "OptionsLabel_Browse"));
         cliPathBrowse.addActionListener(e -> browseForCli());
+
+        ideKeysField = new JTextField();
+        ideKeysField.setToolTipText(NbBundle.getMessage(ClaudeCodeOptionsPanel.class, "OptionsTip_IdeKeys"));
+        ideKeysField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent e) { controller.markChanged(); }
+            @Override public void removeUpdate(DocumentEvent e) { controller.markChanged(); }
+            @Override public void changedUpdate(DocumentEvent e) { controller.markChanged(); }
+        });
 
         addRow(0, "OptionsLabel_Theme", themeCombo);
 
@@ -93,6 +126,7 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         fb.anchor = GridBagConstraints.EAST;
         fontRow.add(fontButton, fb);
         addRow(1, "OptionsLabel_Font", fontRow);
+        addRow(2, "OptionsLabel_FallbackFont", fallbackFontCombo);
 
         // CLI path field + browse button
         JPanel cliRow = new JPanel(new GridBagLayout());
@@ -107,11 +141,12 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         cb.fill = GridBagConstraints.NONE;
         cb.anchor = GridBagConstraints.EAST;
         cliRow.add(cliPathBrowse, cb);
-        addRow(2, "OptionsLabel_CliPath", cliRow);
+        addRow(3, "OptionsLabel_CliPath", cliRow);
+        addRow(4, "OptionsLabel_IdeKeys", ideKeysField);
 
         GridBagConstraints note = new GridBagConstraints();
         note.gridx = 0;
-        note.gridy = 3;
+        note.gridy = 5;
         note.gridwidth = 2;
         note.anchor = GridBagConstraints.WEST;
         note.insets = new Insets(12, 4, 4, 4);
@@ -119,12 +154,24 @@ final class ClaudeCodeOptionsPanel extends JPanel {
 
         GridBagConstraints filler = new GridBagConstraints();
         filler.gridx = 0;
-        filler.gridy = 4;
+        filler.gridy = 6;
         filler.gridwidth = 2;
         filler.weightx = 1;
         filler.weighty = 1;
         filler.fill = GridBagConstraints.BOTH;
         add(new JPanel(), filler);
+    }
+
+    private DefaultComboBoxModel<String> buildFallbackFontModel() {
+        DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
+        model.addElement(FALLBACK_AUTO_SENTINEL);
+        String[] families = GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .getAvailableFontFamilyNames();
+        Arrays.sort(families, String.CASE_INSENSITIVE_ORDER);
+        for (String f : families) {
+            model.addElement(f);
+        }
+        return model;
     }
 
     private void browseForCli() {
@@ -193,7 +240,15 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         currentFontFamily = ClaudeTerminalSettings.getFontFamily();
         currentFontSize = ClaudeTerminalSettings.getFontSize();
         updateFontLabel();
+        // Read the *raw* preference (not the auto-detected resolution) so
+        // that "(Auto detect)" stays selected unless the user explicitly
+        // pinned a font.
+        String rawFallback = ClaudeTerminalSettings.prefs()
+                .get(ClaudeTerminalSettings.KEY_FALLBACK_FONT_FAMILY, "");
+        fallbackFontCombo.setSelectedItem(
+                (rawFallback == null || rawFallback.isEmpty()) ? FALLBACK_AUTO_SENTINEL : rawFallback);
         cliPathField.setText(ClaudeTerminalSettings.getCliPath());
+        ideKeysField.setText(ClaudeTerminalSettings.getIdeKeys());
     }
 
     void store() {
@@ -208,11 +263,19 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         if (currentFontSize > 0) {
             p.putInt(ClaudeTerminalSettings.KEY_FONT_SIZE, currentFontSize);
         }
+        Object selectedFallback = fallbackFontCombo.getSelectedItem();
+        String fallbackValue = (selectedFallback == null
+                || FALLBACK_AUTO_SENTINEL.equals(selectedFallback)
+                || selectedFallback.toString().trim().isEmpty())
+                ? "" : selectedFallback.toString().trim();
+        p.put(ClaudeTerminalSettings.KEY_FALLBACK_FONT_FAMILY, fallbackValue);
         String cli = cliPathField.getText();
         if (cli == null) {
             cli = "";
         }
         p.put(ClaudeTerminalSettings.KEY_CLI_PATH, cli.trim());
+        String ideKeys = ideKeysField.getText();
+        p.put(ClaudeTerminalSettings.KEY_IDE_KEYS, ideKeys == null ? "" : ideKeys.trim());
     }
 
     boolean valid() {

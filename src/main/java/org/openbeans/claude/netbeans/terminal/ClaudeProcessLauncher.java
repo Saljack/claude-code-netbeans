@@ -41,14 +41,22 @@ public final class ClaudeProcessLauncher {
     }
 
     public static Launched launch(File cwd) throws IOException {
-        return spawn(cwd, new String[]{resolveClaudeCommand()});
+        return launch(cwd, null);
+    }
+
+    public static Launched launch(File cwd, Runnable activityCallback) throws IOException {
+        return spawn(cwd, new String[]{resolveClaudeCommand()}, activityCallback);
     }
 
     public static Launched launchShell(File cwd) throws IOException {
-        return spawn(cwd, new String[]{resolveShellCommand()});
+        return launchShell(cwd, null);
     }
 
-    private static Launched spawn(File cwd, String[] command) throws IOException {
+    public static Launched launchShell(File cwd, Runnable activityCallback) throws IOException {
+        return spawn(cwd, new String[]{resolveShellCommand()}, activityCallback);
+    }
+
+    private static Launched spawn(File cwd, String[] command, Runnable activityCallback) throws IOException {
         Map<String, String> env = buildEnvironment();
         File resolved = which(command[0], env.get("PATH"));
         if (resolved == null) {
@@ -69,7 +77,7 @@ public final class ClaudeProcessLauncher {
                 .setInitialRows(32)
                 .start();
 
-        return new Launched(process, new ClaudeTtyConnector(process));
+        return new Launched(process, new ClaudeTtyConnector(process, activityCallback));
     }
 
     static File which(String name, String path) {
@@ -120,6 +128,13 @@ public final class ClaudeProcessLauncher {
         if (port > 0) {
             env.put("CLAUDE_CODE_SSE_PORT", String.valueOf(port));
             env.put("ENABLE_IDE_INTEGRATION", "true");
+        } else {
+            // No MCP server running in this IDE: drop any values inherited
+            // from the parent process (e.g. NetBeans itself launched from a
+            // Claude Code terminal), otherwise the spawned CLI would try to
+            // bind to some other IDE instance.
+            env.remove("CLAUDE_CODE_SSE_PORT");
+            env.remove("ENABLE_IDE_INTEGRATION");
         }
         env.putIfAbsent("TERM", "xterm-256color");
         env.put("PATH", augmentedPath(env.get("PATH")));
@@ -186,10 +201,25 @@ public final class ClaudeProcessLauncher {
     private static final class ClaudeTtyConnector extends ProcessTtyConnector {
 
         private final PtyProcess process;
+        private final Runnable activityCallback;
 
-        ClaudeTtyConnector(PtyProcess process) {
+        ClaudeTtyConnector(PtyProcess process, Runnable activityCallback) {
             super(process, StandardCharsets.UTF_8);
             this.process = process;
+            this.activityCallback = activityCallback;
+        }
+
+        @Override
+        public int read(char[] buf, int offset, int length) throws IOException {
+            int n = super.read(buf, offset, length);
+            if (n > 0 && activityCallback != null) {
+                try {
+                    activityCallback.run();
+                } catch (RuntimeException ignored) {
+                    // Never let a faulty listener kill the read loop.
+                }
+            }
+            return n;
         }
 
         @Override

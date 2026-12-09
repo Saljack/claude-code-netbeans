@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.fasterxml.jackson.databind.node.TextNode;
 
 /**
  * Utility class for building MCP protocol-compliant responses.
@@ -40,8 +39,12 @@ public class MCPResponseBuilder {
     }
     
     public JsonNode createToolResponse(Object data) {
+        // MCP tools/call results MUST be an object shaped like
+        // { content: [ { type: "text", text: "..." } ] }. Returning a bare
+        // string here would produce {"result": "..."} at the JSON-RPC layer,
+        // which Claude Code's strict validator rejects and the WebSocket dies.
         if (data instanceof String) {
-            return new TextNode((String)data);
+            return createToolResponse((String) data);
         } else {
             return objectMapper.convertValue(data, ObjectNode.class);
         }
