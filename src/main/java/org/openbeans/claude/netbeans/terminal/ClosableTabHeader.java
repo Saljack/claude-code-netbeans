@@ -14,6 +14,8 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import org.openide.util.NbBundle;
 
 final class ClosableTabHeader extends JPanel {
@@ -119,6 +121,35 @@ final class ClosableTabHeader extends JPanel {
                 closeThisTab();
             }
         }));
+        popup.add(new JMenuItem(new AbstractAction(
+                NbBundle.getMessage(ClosableTabHeader.class, "MENU_CloseAllTabs")) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                owner.close();
+            }
+        }));
+        JMenuItem closeOthers = new JMenuItem(new AbstractAction(
+                NbBundle.getMessage(ClosableTabHeader.class, "MENU_CloseOtherTabs")) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                owner.closeOtherSessions(session);
+            }
+        });
+        popup.add(closeOthers);
+        popup.addPopupMenuListener(new PopupMenuListener() {
+            @Override
+            public void popupMenuWillBecomeVisible(PopupMenuEvent e) {
+                closeOthers.setEnabled(owner.sessionCount() > 1);
+            }
+
+            @Override
+            public void popupMenuWillBecomeInvisible(PopupMenuEvent e) {
+            }
+
+            @Override
+            public void popupMenuCanceled(PopupMenuEvent e) {
+            }
+        });
         return popup;
     }
 

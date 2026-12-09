@@ -8,6 +8,7 @@ import com.pty4j.PtyProcessBuilder;
 import com.pty4j.WinSize;
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -48,7 +49,31 @@ public final class ClaudeProcessLauncher {
         String[] command = new String[args.length + 1];
         command[0] = resolveClaudeCommand();
         System.arraycopy(args, 0, command, 1, args.length);
+        awaitServerDuringStartup();
         return spawn(cwd, command, activityCallback);
+    }
+
+    private static final long STARTUP_WINDOW_MS = 60_000;
+    private static final long SERVER_WAIT_MS = 15_000;
+
+    /**
+     * Tabs restored at IDE start launch before the MCP server is up; without
+     * the port the CLI would not bind to this IDE. Waits only right after start.
+     */
+    private static void awaitServerDuringStartup() {
+        ClaudeCodeStatusService svc = Lookup.getDefault().lookup(ClaudeCodeStatusService.class);
+        if (svc == null || svc.isServerRunning()
+                || ManagementFactory.getRuntimeMXBean().getUptime() > STARTUP_WINDOW_MS) {
+            return;
+        }
+        long deadline = System.currentTimeMillis() + SERVER_WAIT_MS;
+        try {
+            while (!svc.isServerRunning() && System.currentTimeMillis() < deadline) {
+                Thread.sleep(200);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     public static Launched launchShell(File cwd) throws IOException {

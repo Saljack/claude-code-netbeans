@@ -599,7 +599,7 @@ public final class ClaudeSessionsTopComponent extends TopComponent {
         JMenuItem create = item("MENU_GroupNewSession", true, () -> ClaudeTerminalTopComponent.openClaude(group.cwd()));
         create.setFont(create.getFont().deriveFont(Font.BOLD));
         popup.add(create);
-        popup.add(item("MENU_GroupContinue", true, () -> ClaudeTerminalTopComponent.openClaude(group.cwd(), "--continue")));
+        popup.add(item("MENU_ResumeLastSession", true, () -> ClaudeTerminalTopComponent.openClaude(group.cwd(), "--continue")));
         popup.add(item("MENU_ResumePicker", true, () -> ClaudeTerminalTopComponent.openResumePicker(group.cwd())));
         popup.addSeparator();
         popup.add(item("TT_SessionsRefresh", true, () -> {

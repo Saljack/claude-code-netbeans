@@ -68,6 +68,23 @@ final class ClaudeSessions {
 
     static final String FORK_SUFFIX = " (fork)";
 
+    /** Whether the folder has any session transcript; a directory listing only. */
+    static boolean hasSessions(File cwd) {
+        return hasSessions(configDir(), cwd);
+    }
+
+    static boolean hasSessions(Path configDir, File cwd) {
+        Path dir = projectDir(configDir, cwd);
+        if (!Files.isDirectory(dir)) {
+            return false;
+        }
+        try (Stream<Path> stream = Files.list(dir)) {
+            return stream.anyMatch(p -> p.getFileName().toString().endsWith(".jsonl"));
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
     static List<SessionInfo> recent(File cwd, int limit) {
         return recent(configDir(), cwd, limit);
     }

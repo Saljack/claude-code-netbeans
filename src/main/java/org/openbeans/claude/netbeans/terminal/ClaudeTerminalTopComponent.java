@@ -4,22 +4,26 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Insets;
 import java.io.File;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
+import org.netbeans.api.settings.ConvertAsProperties;
 import org.openide.util.NbBundle;
 import org.openide.windows.Mode;
 import org.openide.windows.TopComponent;
 import org.openide.windows.WindowManager;
 
+@ConvertAsProperties(dtd = "-//org.openbeans.claude.netbeans.terminal//ClaudeTerminal//EN", autostore = false)
 @TopComponent.Description(
         preferredID = ClaudeTerminalTopComponent.PREFERRED_ID,
-        persistenceType = TopComponent.PERSISTENCE_NEVER
+        persistenceType = TopComponent.PERSISTENCE_ONLY_OPENED
 )
 @TopComponent.Registration(mode = ClaudeTerminalTopComponent.OUTPUT_MODE, openAtStartup = false)
 public final class ClaudeTerminalTopComponent extends TopComponent {
@@ -33,6 +37,10 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
 
     /** Set while opening the window for a specific tab, so no default tab is added. */
     private boolean openEmpty;
+
+    /** Tabs read from the saved window state, reopened by componentOpened. */
+    private List<SavedTabs.SavedTab> savedTabs = List.of();
+    private int savedSelected;
 
     public ClaudeTerminalTopComponent() {
         setLayout(new BorderLayout());
@@ -117,6 +125,21 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         }
     }
 
+    /** Closes every tab except the one hosting {@code keep}. */
+    void closeOtherSessions(ClaudeTerminalSession keep) {
+        for (int i = tabs.getTabCount() - 1; i >= 0; i--) {
+            if (tabs.getComponentAt(i) instanceof ClaudeTerminalSession session && session != keep) {
+                closeSession(session);
+            }
+        }
+        tabs.setSelectedComponent(keep);
+    }
+
+    /** Number of real tabs (Claude and shell). */
+    int sessionCount() {
+        return realTabCount();
+    }
+
     /**
      * @return the currently selected Claude session in the tab pane, or
      *         {@code null} if no real tab is selected (only the
@@ -157,8 +180,62 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
     @Override
     protected void componentOpened() {
         ensurePseudoTab();
-        if (realTabCount() == 0 && !openEmpty) {
+        List<SavedTabs.SavedTab> restore = savedTabs;
+        savedTabs = List.of();
+        if (!restore.isEmpty() && realTabCount() == 0) {
+            restoreTabs(restore, savedSelected);
+        } else if (realTabCount() == 0 && !openEmpty) {
             openSession(ClaudeProcessLauncher.resolveCwd(), null);
+        }
+    }
+
+    void writeProperties(Properties p) {
+        p.setProperty("version", "1.0");
+        List<SavedTabs.SavedTab> saved = new ArrayList<>();
+        int selected = 0;
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            if (tabs.getComponentAt(i) instanceof ClaudeTerminalSession session) {
+                if (session == tabs.getSelectedComponent()) {
+                    selected = saved.size();
+                }
+                boolean claude = session.getMode() == ClaudeTerminalSession.Mode.CLAUDE;
+                saved.add(new SavedTabs.SavedTab(session.getCwd(), session.getMode(),
+                        baseLabel(tabs.getTitleAt(i), session.getMode()),
+                        claude ? session.sessionIdForRestore() : null));
+            }
+        }
+        SavedTabs.write(p, saved, selected);
+    }
+
+    void readProperties(Properties p) {
+        savedTabs = SavedTabs.read(p);
+        savedSelected = SavedTabs.selected(p);
+    }
+
+    private static String baseLabel(String title, ClaudeTerminalSession.Mode mode) {
+        if (title != null && mode == ClaudeTerminalSession.Mode.SHELL && title.endsWith(" (sh)")) {
+            return title.substring(0, title.length() - " (sh)".length());
+        }
+        return title;
+    }
+
+    /** Reopens saved tabs; Claude tabs resume their session if it has a transcript. */
+    private void restoreTabs(List<SavedTabs.SavedTab> restore, int selected) {
+        List<ClaudeTerminalSession> opened = new ArrayList<>();
+        for (SavedTabs.SavedTab tab : restore) {
+            File cwd = tab.cwd().isDirectory() ? tab.cwd() : ClaudeProcessLauncher.resolveCwd();
+            String id = tab.sessionId();
+            boolean resumable = tab.mode() == ClaudeTerminalSession.Mode.CLAUDE && id != null
+                    && Files.isRegularFile(ClaudeSessions.projectDir(cwd).resolve(id + ".jsonl"));
+            if (resumable) {
+                openSession(cwd, tab.label(), tab.mode(), "--resume", id);
+            } else {
+                openSession(cwd, tab.label(), tab.mode());
+            }
+            opened.add(getCurrentSession());
+        }
+        if (selected >= 0 && selected < opened.size() && opened.get(selected) != null) {
+            tabs.setSelectedComponent(opened.get(selected));
         }
     }
 

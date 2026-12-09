@@ -171,6 +171,20 @@ class ClaudeSessionsTest {
     }
 
     @Test
+    void hasSessionsOnlyWithTranscript() throws IOException {
+        // given
+        boolean before = ClaudeSessions.hasSessions(config, CWD);
+        session("a", 1000, aiTitle("A"));
+
+        // when
+        boolean after = ClaudeSessions.hasSessions(config, CWD);
+
+        // then
+        assertFalse(before);
+        assertTrue(after);
+    }
+
+    @Test
     void forkTitleAddsSuffixOnce() {
         // when
         String once = ClaudeSessions.forkTitle("Test sessions");

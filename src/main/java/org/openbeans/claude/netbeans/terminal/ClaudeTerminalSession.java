@@ -141,6 +141,12 @@ public final class ClaudeTerminalSession extends JPanel {
         return mode;
     }
 
+    /** Session to resume when the IDE reopens this tab, or null. Reads a file. */
+    String sessionIdForRestore() {
+        String id = currentSessionId();
+        return id != null ? id : lastSessionId;
+    }
+
     /** Whether this tab was opened by Fork Session. */
     public boolean isFork() {
         return Arrays.asList(claudeArgs).contains("--fork-session");

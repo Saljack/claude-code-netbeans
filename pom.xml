@@ -311,6 +311,11 @@
                             <artifactId>org-netbeans-modules-options-api</artifactId>
                             <version>${netbeans.version}</version>
                         </path>
+                        <path>
+                            <groupId>org.netbeans.api</groupId>
+                            <artifactId>org-netbeans-modules-settings</artifactId>
+                            <version>${netbeans.version}</version>
+                        </path>
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>

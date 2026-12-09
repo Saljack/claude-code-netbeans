@@ -56,8 +56,12 @@ public final class ClaudeCodeSubmenuAction extends AbstractAction implements Con
     public JMenuItem getPopupPresenter() {
         JMenu menu = new JMenu(NbBundle.getMessage(ClaudeCodeSubmenuAction.class, "CTL_ClaudeCodeMenu"));
         menu.add(popupItem(new OpenClaudeTerminalHereAction().createContextAwareInstance(context)));
-        menu.add(popupItem(new ReferenceInClaudeAction().createContextAwareInstance(context)));
         File cwd = sessionsFolder(context);
+        JMenuItem resume = new JMenuItem(NbBundle.getMessage(ClaudeCodeSubmenuAction.class, "MENU_ResumeLastSession"));
+        resume.setEnabled(cwd != null && ClaudeSessions.hasSessions(cwd));
+        resume.addActionListener(e -> ClaudeTerminalTopComponent.openClaude(cwd, "--continue"));
+        menu.add(resume);
+        menu.add(popupItem(new ReferenceInClaudeAction().createContextAwareInstance(context)));
         if (cwd != null) {
             menu.addSeparator();
             menu.add(new SessionsMenu(cwd));
