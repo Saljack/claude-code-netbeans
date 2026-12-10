@@ -34,4 +34,13 @@ public interface ClaudeCodeStatusService {
      * @return true if lock file is valid, false otherwise
      */
     boolean isLockFileValid();
+
+    /**
+     * Gets the token clients must present, as written to the lock file.
+     *
+     * @return the token, or null if the server is not running
+     */
+    default String getAuthToken() {
+        return null;
+    }
 }

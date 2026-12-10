@@ -3,6 +3,9 @@ package org.openbeans.claude.netbeans;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.servlet.ServletContextHandler;
+import org.eclipse.jetty.servlet.ServletHolder;
+import org.openbeans.claude.netbeans.terminal.ClaudeHookServlet;
+import org.openbeans.claude.netbeans.terminal.PlanHooks;
 import org.eclipse.jetty.websocket.server.config.JettyWebSocketServletContainerInitializer;
 
 import java.net.ServerSocket;
@@ -66,6 +69,9 @@ public class WebSocketMCPServer {
             ServletContextHandler context = new ServletContextHandler(ServletContextHandler.SESSIONS);
             context.setContextPath("/");
             server.setHandler(context);
+            ServletHolder hookServlet = new ServletHolder(new ClaudeHookServlet(() -> authToken));
+            hookServlet.setAsyncSupported(true);
+            context.addServlet(hookServlet, PlanHooks.PATH);
             
             // Configure WebSocket
             JettyWebSocketServletContainerInitializer.configure(context, (servletContext, wsContainer) -> {

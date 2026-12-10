@@ -23,6 +23,8 @@ public final class ClaudeTerminalSettings extends DefaultSettingsProvider {
     public static final String KEY_FALLBACK_FONT_FAMILY = "terminal.font.fallback";
     public static final String KEY_CLI_PATH = "terminal.cli.path";
     public static final String KEY_IDE_KEYS = "terminal.keys.ide";
+    public static final String KEY_PLAN_PREVIEW = "plans.preview";
+    public static final String KEY_PLAN_CLOSE_AFTER_ANSWER = "plans.closeAfterAnswer";
 
     public static final String THEME_DARK = "dark";
     public static final String THEME_LIGHT = "light";
@@ -112,6 +114,19 @@ public final class ClaudeTerminalSettings extends DefaultSettingsProvider {
 
     public static String getCliPath() {
         return prefs().get(KEY_CLI_PATH, "");
+    }
+
+    /** Open plans the CLI writes in the Markdown preview. */
+    public static boolean isPlanPreviewEnabled() {
+        return prefs().getBoolean(KEY_PLAN_PREVIEW, true);
+    }
+
+    public static boolean isPlanClosedAfterAnswer() {
+        return prefs().getBoolean(KEY_PLAN_CLOSE_AFTER_ANSWER, true);
+    }
+
+    public static void setPlanClosedAfterAnswer(boolean close) {
+        prefs().putBoolean(KEY_PLAN_CLOSE_AFTER_ANSWER, close);
     }
 
     public static String getIdeKeys() {

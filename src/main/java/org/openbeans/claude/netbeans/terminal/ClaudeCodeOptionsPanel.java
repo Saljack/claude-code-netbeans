@@ -14,6 +14,7 @@ import java.util.prefs.Preferences;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
@@ -38,6 +39,7 @@ final class ClaudeCodeOptionsPanel extends JPanel {
     private JTextField cliPathField;
     private JButton cliPathBrowse;
     private JTextField ideKeysField;
+    private JCheckBox planPreviewCheck;
 
     private String currentFontFamily;
     private int currentFontSize;
@@ -143,10 +145,13 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         cliRow.add(cliPathBrowse, cb);
         addRow(3, "OptionsLabel_CliPath", cliRow);
         addRow(4, "OptionsLabel_IdeKeys", ideKeysField);
+        planPreviewCheck = new JCheckBox(NbBundle.getMessage(ClaudeCodeOptionsPanel.class, "OptionsCheck_PlanPreview"));
+        planPreviewCheck.addActionListener(e -> controller.markChanged());
+        addRow(5, "OptionsLabel_Plans", planPreviewCheck);
 
         GridBagConstraints note = new GridBagConstraints();
         note.gridx = 0;
-        note.gridy = 5;
+        note.gridy = 6;
         note.gridwidth = 2;
         note.anchor = GridBagConstraints.WEST;
         note.insets = new Insets(12, 4, 4, 4);
@@ -154,7 +159,7 @@ final class ClaudeCodeOptionsPanel extends JPanel {
 
         GridBagConstraints filler = new GridBagConstraints();
         filler.gridx = 0;
-        filler.gridy = 6;
+        filler.gridy = 7;
         filler.gridwidth = 2;
         filler.weightx = 1;
         filler.weighty = 1;
@@ -249,6 +254,7 @@ final class ClaudeCodeOptionsPanel extends JPanel {
                 (rawFallback == null || rawFallback.isEmpty()) ? FALLBACK_AUTO_SENTINEL : rawFallback);
         cliPathField.setText(ClaudeTerminalSettings.getCliPath());
         ideKeysField.setText(ClaudeTerminalSettings.getIdeKeys());
+        planPreviewCheck.setSelected(ClaudeTerminalSettings.isPlanPreviewEnabled());
     }
 
     void store() {
@@ -276,6 +282,7 @@ final class ClaudeCodeOptionsPanel extends JPanel {
         p.put(ClaudeTerminalSettings.KEY_CLI_PATH, cli.trim());
         String ideKeys = ideKeysField.getText();
         p.put(ClaudeTerminalSettings.KEY_IDE_KEYS, ideKeys == null ? "" : ideKeys.trim());
+        p.putBoolean(ClaudeTerminalSettings.KEY_PLAN_PREVIEW, planPreviewCheck.isSelected());
     }
 
     boolean valid() {

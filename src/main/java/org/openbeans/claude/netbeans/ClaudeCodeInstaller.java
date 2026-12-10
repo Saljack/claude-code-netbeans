@@ -264,6 +264,14 @@ public class ClaudeCodeInstaller extends ModuleInstall implements PropertyChange
      * @return port number, or -1 if server is not running
      */
     @Override
+    public String getAuthToken() {
+        if (mcpServer != null && mcpServer.isRunning() && lockFileManager != null) {
+            return lockFileManager.getAuthToken();
+        }
+        return null;
+    }
+
+    @Override
     public int getServerPort() {
         if (mcpServer != null && mcpServer.isRunning()) {
             return mcpServer.getPort();

@@ -10,7 +10,10 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -46,11 +49,28 @@ public final class ClaudeProcessLauncher {
     }
 
     public static Launched launch(File cwd, Runnable activityCallback, String... args) throws IOException {
-        String[] command = new String[args.length + 1];
-        command[0] = resolveClaudeCommand();
-        System.arraycopy(args, 0, command, 1, args.length);
         awaitServerDuringStartup();
-        return spawn(cwd, command, activityCallback);
+        ClaudeCodeStatusService svc = Lookup.getDefault().lookup(ClaudeCodeStatusService.class);
+        int port = svc != null ? svc.getServerPort() : -1;
+        String token = svc != null ? svc.getAuthToken() : null;
+        List<String> command = claudeCommand(resolveClaudeCommand(), port, token, args);
+        Map<String, String> extraEnv = new HashMap<>();
+        if (port > 0 && token != null) {
+            extraEnv.put(PlanHooks.ENV_TOKEN, token);
+        }
+        return spawn(cwd, command.toArray(new String[0]), activityCallback, extraEnv);
+    }
+
+    /** The claude command line; adds the plan hooks when the IDE server runs. */
+    static List<String> claudeCommand(String claude, int port, String token, String... args) {
+        List<String> command = new ArrayList<>();
+        command.add(claude);
+        command.addAll(Arrays.asList(args));
+        if (port > 0 && token != null) {
+            command.add("--settings");
+            command.add(PlanHooks.settingsJson(port));
+        }
+        return command;
     }
 
     private static final long STARTUP_WINDOW_MS = 60_000;
@@ -81,11 +101,14 @@ public final class ClaudeProcessLauncher {
     }
 
     public static Launched launchShell(File cwd, Runnable activityCallback) throws IOException {
-        return spawn(cwd, new String[]{resolveShellCommand()}, activityCallback);
+        return spawn(cwd, new String[]{resolveShellCommand()}, activityCallback, Map.of());
     }
 
-    private static Launched spawn(File cwd, String[] command, Runnable activityCallback) throws IOException {
+    private static Launched spawn(File cwd, String[] command, Runnable activityCallback,
+            Map<String, String> extraEnv) throws IOException {
+
         Map<String, String> env = buildEnvironment();
+        env.putAll(extraEnv);
         File resolved = which(command[0], env.get("PATH"));
         if (resolved == null) {
             throw new IOException("Could not find '" + command[0] + "' on PATH. "
@@ -164,6 +187,7 @@ public final class ClaudeProcessLauncher {
             env.remove("CLAUDE_CODE_SSE_PORT");
             env.remove("ENABLE_IDE_INTEGRATION");
         }
+        env.remove(PlanHooks.ENV_TOKEN);
         env.putIfAbsent("TERM", "xterm-256color");
         env.put("PATH", augmentedPath(env.get("PATH")));
         return env;
