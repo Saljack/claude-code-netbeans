@@ -6,8 +6,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
+import javax.swing.text.Document;
+import javax.swing.text.Element;
 import org.netbeans.api.editor.EditorRegistry;
 import org.openide.awt.ActionID;
 import org.openide.awt.ActionReference;
@@ -26,7 +30,7 @@ import org.openide.windows.TopComponent;
 
 /**
  * Drop {@code @<path>} references into the currently active Claude
- * Terminal tab. Resolves the file from the action context (project
+ * Terminal tab, with {@code #L<from>-<to>} for lines selected in the editor. Resolves the file from the action context (project
  * tree, files view, favorites, editor popup) or falls back to whichever
  * file is currently focused in an editor. Paths are emitted relative to
  * the Claude session's cwd when the file is inside it, absolute
@@ -44,6 +48,8 @@ import org.openide.windows.TopComponent;
     @ActionReference(path = "Shortcuts", name = "D-A-R")
 })
 public final class ReferenceInClaudeAction extends AbstractAction implements ContextAwareAction {
+
+    private static final Logger LOGGER = Logger.getLogger(ReferenceInClaudeAction.class.getName());
 
     private final Lookup context;
 
@@ -76,6 +82,8 @@ public final class ReferenceInClaudeAction extends AbstractAction implements Con
         if (files.isEmpty()) {
             return;
         }
+        // Before the terminal is activated: the selection only counts while its editor is active.
+        LineRange lines = files.size() == 1 ? editorSelection(files.get(0)) : null;
         ClaudeTerminalTopComponent tc = ClaudeTerminalTopComponent.findInstance();
         if (tc == null) {
             return;
@@ -91,9 +99,65 @@ public final class ReferenceInClaudeAction extends AbstractAction implements Con
         StringBuilder sb = new StringBuilder();
         File cwd = session.getCwd();
         for (File f : files) {
-            sb.append('@').append(toReferencePath(f, cwd)).append(' ');
+            sb.append('@').append(toReferencePath(f, cwd));
+            if (lines != null) {
+                sb.append(lines.suffix());
+            }
+            sb.append(' ');
         }
         session.pasteText(sb.toString());
+    }
+
+    /** 1-based, inclusive lines of an editor selection. */
+    record LineRange(int start, int end) {
+
+        /** The CLI attaches just these lines for {@code @path#L4-6} or {@code @path#L8}. */
+        String suffix() {
+            return start == end ? "#L" + start : "#L" + start + "-" + end;
+        }
+    }
+
+    /**
+     * Lines selected in the active editor when it shows {@code file}, or
+     * null. Only an action fired from that editor counts, not one from the
+     * project tree while the editor happens to have a selection.
+     */
+    private static LineRange editorSelection(File file) {
+        javax.swing.text.JTextComponent jtc = EditorRegistry.lastFocusedComponent();
+        TopComponent activated = TopComponent.getRegistry().getActivated();
+        File shown = jtc == null ? null : documentFile(jtc.getDocument());
+        boolean inActivated = jtc != null && activated != null
+                && javax.swing.SwingUtilities.isDescendingFrom(jtc, activated);
+        LOGGER.log(Level.FINE, "Reference in Claude: file={0} editorFile={1} editorInActivated={2} selection={3}-{4}",
+                new Object[]{file, shown, inActivated,
+                    jtc == null ? -1 : jtc.getSelectionStart(), jtc == null ? -1 : jtc.getSelectionEnd()});
+        // Multi-view editors (e.g. pom.xml) nest the text pane's TopComponent inside the activated one.
+        if (!inActivated || !file.equals(shown)) {
+            return null;
+        }
+        return lineRange(jtc.getDocument(), jtc.getSelectionStart(), jtc.getSelectionEnd());
+    }
+
+    private static File documentFile(Document doc) {
+        Object source = doc == null ? null : doc.getProperty(Document.StreamDescriptionProperty);
+        FileObject fo = source instanceof DataObject dob ? resolveOriginal(dob)
+                : source instanceof FileObject f ? f : null;
+        return fo == null ? null : FileUtil.toFile(fo);
+    }
+
+    /** Lines covered by the offsets, or null for an empty selection. */
+    static LineRange lineRange(Document doc, int start, int end) {
+        if (doc == null || start >= end) {
+            return null;
+        }
+        Element root = doc.getDefaultRootElement();
+        int first = root.getElementIndex(start);
+        int last = root.getElementIndex(end);
+        // A selection of whole lines ends at the start of the next line.
+        if (last > first && root.getElement(last).getStartOffset() == end) {
+            last--;
+        }
+        return new LineRange(first + 1, last + 1);
     }
 
     private static List<File> resolveFiles(Lookup context) {
