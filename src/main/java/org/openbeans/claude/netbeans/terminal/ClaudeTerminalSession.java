@@ -205,6 +205,8 @@ public final class ClaudeTerminalSession extends JPanel {
         // Pass cwd so relative paths (the common case in CLI output) get
         // resolved against the session's working directory.
         widget.addHyperlinkFilter(new FilePathHyperlinkFilter(cwd));
+        // Bare names like Foo.java:12, searched for on click.
+        widget.addHyperlinkFilter(new FileNameHyperlinkFilter(cwd));
         // http/https URLs go to the system browser via NetBeans'
         // URLDisplayer.
         widget.addHyperlinkFilter(new HttpLinkHyperlinkFilter());

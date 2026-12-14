@@ -14,6 +14,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.swing.SwingUtilities;
 import org.openide.cookies.EditCookie;
 import org.openide.cookies.LineCookie;
 import org.openide.cookies.OpenCookie;
@@ -30,7 +31,8 @@ import org.openide.util.RequestProcessor;
  * (e.g. {@code /usr/local/...}) and project-relative paths
  * (e.g. {@code src/main/java/.../Foo.java}); the relative ones are
  * resolved against the terminal session's cwd. Supports the standard
- * {@code path:line[:col]} suffix from compilers and grep-style tools.
+ * {@code path:line[:col]} suffix from compilers and grep-style tools, and
+ * a {@code path:start-end} line range, which opens at its first line.
  */
 final class FilePathHyperlinkFilter implements HyperlinkFilter {
 
@@ -48,7 +50,7 @@ final class FilePathHyperlinkFilter implements HyperlinkFilter {
      * slash-bearing tokens.
      */
     private static final Pattern PATH_PATTERN = Pattern.compile(
-            "((?:/|(?<![\\w./-]))[\\w./~-][\\w./~-]*/[\\w./~-]+)(?::(\\d+)(?::(\\d+))?)?");
+            "((?:/|(?<![\\w./-]))[\\w./~-][\\w./~-]*/[\\w./~-]+)(?::(\\d+)(?::(\\d+)|-\\d+)?)?");
 
     private final File cwd;
 
@@ -183,7 +185,7 @@ final class FilePathHyperlinkFilter implements HyperlinkFilter {
         }
     }
 
-    private static void openInEditor(File file, int lineNumber) {
+    static void openInEditor(File file, int lineNumber) {
         RP.post(() -> {
             try {
                 FileObject fo = FileUtil.toFileObject(FileUtil.normalizeFile(file));
@@ -191,45 +193,47 @@ final class FilePathHyperlinkFilter implements HyperlinkFilter {
                     LOGGER.log(Level.FINE, "No FileObject for terminal hyperlink {0}", file);
                     return;
                 }
-                DataObject dob = DataObject.find(fo);
-                if (lineNumber > 0) {
-                    LineCookie lc = dob.getLookup().lookup(LineCookie.class);
-                    if (lc != null) {
-                        Line.Set lineSet = lc.getLineSet();
-                        if (lineSet != null) {
-                            Line target = lineSet.getCurrent(lineNumber - 1);
-                            if (target != null) {
-                                target.show(Line.ShowOpenType.OPEN, Line.ShowVisibilityType.FOCUS);
-                                return;
-                            }
-                        }
+                Runnable opener = editorOpener(DataObject.find(fo), lineNumber);
+                if (opener == null) {
+                    LOGGER.log(Level.INFO, "No Open/Edit/View cookie for {0}; use right-click -> Open in system app", file);
+                    return;
+                }
+                SwingUtilities.invokeLater(() -> {
+                    try {
+                        opener.run();
+                    } catch (RuntimeException ex) {
+                        LOGGER.log(Level.WARNING, "Failed to open file from terminal link: " + file, ex);
                     }
-                }
-                // Try OpenCookie -> EditCookie -> ViewCookie in turn.
-                // OpenCookie is the standard "open in default editor"
-                // path, but special files (config XML like .nbattrs,
-                // binary-but-text formats) sometimes only expose
-                // EditCookie or ViewCookie -- we want all of those to
-                // succeed.
-                OpenCookie oc = dob.getLookup().lookup(OpenCookie.class);
-                if (oc != null) {
-                    oc.open();
-                    return;
-                }
-                EditCookie ec = dob.getLookup().lookup(EditCookie.class);
-                if (ec != null) {
-                    ec.edit();
-                    return;
-                }
-                ViewCookie vc = dob.getLookup().lookup(ViewCookie.class);
-                if (vc != null) {
-                    vc.view();
-                    return;
-                }
-                LOGGER.log(Level.INFO, "No Open/Edit/View cookie for {0}; use right-click → Open in system app", file);
+                });
             } catch (Exception ex) {
                 LOGGER.log(Level.WARNING, "Failed to open file from terminal link: " + file, ex);
             }
         });
+    }
+
+    /**
+     * Picks how to open the file: at the line, else via OpenCookie, EditCookie
+     * or ViewCookie (special files like {@code .nbattrs} sometimes only expose
+     * the latter two). The returned action must run on the EDT.
+     */
+    private static Runnable editorOpener(DataObject dob, int lineNumber) {
+        if (lineNumber > 0) {
+            LineCookie lc = dob.getLookup().lookup(LineCookie.class);
+            Line.Set lineSet = lc == null ? null : lc.getLineSet();
+            Line target = lineSet == null ? null : lineSet.getCurrent(lineNumber - 1);
+            if (target != null) {
+                return () -> target.show(Line.ShowOpenType.OPEN, Line.ShowVisibilityType.FOCUS);
+            }
+        }
+        OpenCookie oc = dob.getLookup().lookup(OpenCookie.class);
+        if (oc != null) {
+            return oc::open;
+        }
+        EditCookie ec = dob.getLookup().lookup(EditCookie.class);
+        if (ec != null) {
+            return ec::edit;
+        }
+        ViewCookie vc = dob.getLookup().lookup(ViewCookie.class);
+        return vc == null ? null : vc::view;
     }
 }
