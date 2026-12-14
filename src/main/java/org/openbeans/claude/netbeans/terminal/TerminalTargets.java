@@ -28,6 +28,31 @@ final class TerminalTargets {
     private TerminalTargets() {
     }
 
+    /** Project owning the given directory, or null. */
+    static Project owningProject(File dir) {
+        FileObject fo = FileUtil.toFileObject(FileUtil.normalizeFile(dir));
+        return fo != null ? FileOwnerQuery.getOwner(fo) : null;
+    }
+
+    /** Display name of the project owning the given directory, or null. */
+    static String projectDisplayName(File dir) {
+        Project project = owningProject(dir);
+        return project != null ? ProjectUtils.getInformation(project).getDisplayName() : null;
+    }
+
+    /** Folder name of the project owning the given directory, else the directory's own name. */
+    static String projectFolderName(File dir) {
+        Project project = owningProject(dir);
+        File projectDir = project != null ? toLocalDir(project.getProjectDirectory()) : null;
+        return (projectDir != null ? projectDir : dir).getName();
+    }
+
+    /** Tab label of a session: {@code project folder - session title}. */
+    static String sessionLabel(File cwd, String sessionTitle) {
+        String prefix = projectFolderName(cwd);
+        return prefix.isEmpty() ? sessionTitle : prefix + " - " + sessionTitle;
+    }
+
     static final class Target {
         final File cwd;
         final String label;

@@ -279,7 +279,8 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         if (running != null) {
             tc.tabs.setSelectedComponent(running);
         } else {
-            tc.openSession(cwd, info.title(), ClaudeTerminalSession.Mode.CLAUDE, "--resume", info.id());
+            tc.openSession(cwd, TerminalTargets.sessionLabel(cwd, info.title()),
+                    ClaudeTerminalSession.Mode.CLAUDE, "--resume", info.id());
         }
         tc.requestActive();
     }
@@ -290,7 +291,7 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         if (tc == null) {
             return;
         }
-        tc.openSession(cwd, ClaudeSessions.forkTitle(info.title()),
+        tc.openSession(cwd, TerminalTargets.sessionLabel(cwd, ClaudeSessions.forkTitle(info.title())),
                 ClaudeTerminalSession.Mode.CLAUDE, "--resume", info.id(), "--fork-session");
         tc.requestActive();
     }

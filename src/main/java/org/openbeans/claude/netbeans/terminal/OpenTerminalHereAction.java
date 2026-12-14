@@ -53,7 +53,7 @@ public final class OpenTerminalHereAction extends AbstractAction implements Cont
                 return;
             }
             boolean wasOpened = tc.isOpened();
-            tc.openSession(target.cwd, target.label, ClaudeTerminalSession.Mode.SHELL);
+            tc.openSession(target.cwd, target.cwd.getName(), ClaudeTerminalSession.Mode.SHELL);
             if (!wasOpened) {
                 tc.open();
             }

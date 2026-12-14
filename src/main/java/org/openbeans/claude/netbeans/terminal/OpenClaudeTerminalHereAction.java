@@ -56,7 +56,7 @@ public final class OpenClaudeTerminalHereAction extends AbstractAction implement
                 return;
             }
             boolean wasOpened = tc.isOpened();
-            tc.openSession(target.cwd, target.label, ClaudeTerminalSession.Mode.CLAUDE);
+            tc.openSession(target.cwd, target.cwd.getName(), ClaudeTerminalSession.Mode.CLAUDE);
             if (!wasOpened) {
                 tc.open();
             }
