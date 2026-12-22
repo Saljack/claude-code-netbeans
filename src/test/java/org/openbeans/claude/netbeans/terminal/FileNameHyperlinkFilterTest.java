@@ -79,9 +79,52 @@ class FileNameHyperlinkFilterTest {
     }
 
     @Test
-    void ignoresNamesInsidePaths() {
+    void linksRelativePathMissingUnderCwd(@TempDir Path cwd) {
+        // given
+        FileNameHyperlinkFilter cwdFilter = new FileNameHyperlinkFilter(cwd.toFile());
+
         // when
-        LinkResult result = filter.apply("src/main/Foo.java and /tmp/Bar.java and https://x.org/index.html");
+        List<String> links = links(cwdFilter, "see src/main/java/a/Foo.java and ./src/Bar.java:568-585.");
+
+        // then
+        assertEquals(List.of("src/main/java/a/Foo.java", "./src/Bar.java:568-585"), links);
+    }
+
+    @Test
+    void skipsRelativePathExistingUnderCwd(@TempDir Path cwd) throws IOException {
+        // given
+        touch(cwd.resolve("src/Foo.java"));
+        FileNameHyperlinkFilter cwdFilter = new FileNameHyperlinkFilter(cwd.toFile());
+
+        // when
+        LinkResult result = cwdFilter.apply("see src/Foo.java:12");
+
+        // then
+        assertNull(result);
+    }
+
+    @Test
+    void keepsOnlyFilesEndingWithWholePath() {
+        // given
+        File match = new File("/repo/src/main/java/a/Foo.java");
+        File other = new File("/repo/src/main/java/b/Foo.java");
+        File partial = new File("/repo/mysrc/main/java/a/Foo.java");
+
+        // when
+        List<File> matches = FileNameHyperlinkFilter.withPath(
+                List.of(match, other, partial), "./src/main/java/a/Foo.java");
+        List<File> unmatched = FileNameHyperlinkFilter.withPath(List.of(other), "src/main/java/a/Foo.java");
+
+        // then
+        assertEquals(List.of(match), matches);
+        assertEquals(List.of(), unmatched);
+    }
+
+    @Test
+    void ignoresAbsoluteHomeAndParentPathsAndUrls() {
+        // when
+        LinkResult result = filter.apply(
+                "/tmp/a/Bar.java and ~/a/Bar.java and ../a/Bar.java and https://x.org/a/index.html");
 
         // then
         assertNull(result);
@@ -113,6 +156,10 @@ class FileNameHyperlinkFilterTest {
     }
 
     private List<String> links(String line) {
+        return links(filter, line);
+    }
+
+    private static List<String> links(FileNameHyperlinkFilter filter, String line) {
         LinkResult result = filter.apply(line);
         return result.getItems().stream()
                 .map((LinkResultItem item) -> line.substring(item.getStartOffset(), item.getEndOffset()))

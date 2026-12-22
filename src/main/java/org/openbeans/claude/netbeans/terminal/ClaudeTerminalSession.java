@@ -25,6 +25,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.openide.util.NbBundle;
 import org.openide.util.RequestProcessor;
+import org.openide.windows.WindowManager;
 
 public final class ClaudeTerminalSession extends JPanel {
 
@@ -141,6 +142,12 @@ public final class ClaudeTerminalSession extends JPanel {
         return mode;
     }
 
+    void focusTerminal() {
+        if (widget != null) {
+            widget.requestFocusInWindow();
+        }
+    }
+
     /** Session to resume when the IDE reopens this tab, or null. Reads a file. */
     String sessionIdForRestore() {
         String id = currentSessionId();
@@ -227,7 +234,13 @@ public final class ClaudeTerminalSession extends JPanel {
                     bound.setTtyConnector(launched.connector);
                     bound.start();
                     bound.requestFocusInWindow();
-                    installTerminalKeyDispatcher(bound);
+                    // Restored tabs start before NetBeans registers its own key
+                    // dispatcher. Ours must come after it, or it swallows Ctrl+Tab.
+                    WindowManager.getDefault().invokeWhenUIReady(() -> {
+                        if (widget == bound) {
+                            installTerminalKeyDispatcher(bound);
+                        }
+                    });
                 });
                 launched.process.onExit().thenRun(()
                         -> SwingUtilities.invokeLater(() -> onProcessExited(launchMode)));

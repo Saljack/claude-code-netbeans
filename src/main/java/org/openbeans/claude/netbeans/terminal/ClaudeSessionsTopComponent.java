@@ -13,6 +13,7 @@ import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -20,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.prefs.Preferences;
 import javax.swing.BorderFactory;
 import javax.swing.Icon;
@@ -88,12 +90,13 @@ public final class ClaudeSessionsTopComponent extends TopComponent {
 
     private static final String PREF_ALL_PROJECTS = "sessions.allProjects";
     private static final int REFRESH_MS = 10_000;
+    static final int MAX_SWITCHER_SESSIONS = 15;
     private static final RequestProcessor RP = new RequestProcessor("ClaudeSessions", 1);
 
     private record Group(String label, File cwd, Icon icon, List<ClaudeSessions.SessionInfo> sessions) {
     }
 
-    private record SessionNode(File cwd, ClaudeSessions.SessionInfo info) {
+    record SessionNode(File cwd, ClaudeSessions.SessionInfo info) {
         @Override
         public String toString() {
             return info.title();
@@ -134,6 +137,7 @@ public final class ClaudeSessionsTopComponent extends TopComponent {
     public ClaudeSessionsTopComponent() {
         setName(NbBundle.getMessage(ClaudeSessionsTopComponent.class, "CTL_ClaudeSessionsTC"));
         setToolTipText(NbBundle.getMessage(ClaudeSessionsTopComponent.class, "HINT_ClaudeSessionsTC"));
+        setIcon(ImageUtilities.loadImage("org/openbeans/claude/netbeans/terminal/claudeSessions.png"));
         setLayout(new BorderLayout());
         add(buildToolbar(), BorderLayout.NORTH);
 
@@ -445,6 +449,34 @@ public final class ClaudeSessionsTopComponent extends TopComponent {
     private String displayTitle(ClaudeSessions.SessionInfo info) {
         ClaudeTerminalSession tab = running.get(info.id());
         return tab != null ? tab.displayTitle(info.title()) : info.title();
+    }
+
+    /** Lists the latest shown sessions in the Ctrl+Tab window switcher. */
+    @Override
+    public SubComponent[] getSubComponents() {
+        List<SessionNode> shown = new ArrayList<>();
+        DefaultMutableTreeNode root = (DefaultMutableTreeNode) tree.getModel().getRoot();
+        for (int g = 0; g < root.getChildCount(); g++) {
+            for (int i = 0; i < root.getChildAt(g).getChildCount(); i++) {
+                if (((DefaultMutableTreeNode) root.getChildAt(g).getChildAt(i)).getUserObject() instanceof SessionNode node) {
+                    shown.add(node);
+                }
+            }
+        }
+        return subComponents(shown, this::displayTitle,
+                node -> ClaudeTerminalTopComponent.resumeSession(node.cwd(), node.info()));
+    }
+
+    static SubComponent[] subComponents(List<SessionNode> sessions,
+            Function<ClaudeSessions.SessionInfo, String> title, Consumer<SessionNode> open) {
+
+        return sessions.stream()
+                .sorted(Comparator.comparingLong((SessionNode node) -> node.info().lastModified()).reversed())
+                .limit(MAX_SWITCHER_SESSIONS)
+                .map(node -> new SubComponent(title.apply(node.info()),
+                        TerminalTargets.sessionLabel(node.cwd(), title.apply(node.info())),
+                        e -> open.accept(node), false))
+                .toArray(SubComponent[]::new);
     }
 
     private void rebuildTree() {

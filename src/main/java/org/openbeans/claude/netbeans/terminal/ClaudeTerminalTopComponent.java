@@ -15,6 +15,7 @@ import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
 import org.netbeans.api.settings.ConvertAsProperties;
+import org.openide.util.ImageUtilities;
 import org.openide.util.NbBundle;
 import org.openide.windows.Mode;
 import org.openide.windows.TopComponent;
@@ -46,6 +47,7 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         setLayout(new BorderLayout());
         setName(NbBundle.getMessage(ClaudeTerminalTopComponent.class, "CTL_ClaudeTerminalTC"));
         setToolTipText(NbBundle.getMessage(ClaudeTerminalTopComponent.class, "HINT_ClaudeTerminalTC"));
+        setIcon(ImageUtilities.loadImage("org/openbeans/claude/netbeans/terminal/claudeTerminal.png"));
         tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         tabs.addChangeListener(e -> {
             int sel = tabs.getSelectedIndex();
@@ -277,11 +279,11 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         }
         ClaudeTerminalSession running = tc.findRunning(info.id());
         if (running != null) {
-            tc.tabs.setSelectedComponent(running);
-        } else {
-            tc.openSession(cwd, TerminalTargets.sessionLabel(cwd, info.title()),
-                    ClaudeTerminalSession.Mode.CLAUDE, "--resume", info.id());
+            selectSession(running);
+            return;
         }
+        tc.openSession(cwd, TerminalTargets.sessionLabel(cwd, info.title()),
+                ClaudeTerminalSession.Mode.CLAUDE, "--resume", info.id());
         tc.requestActive();
     }
 
@@ -347,7 +349,26 @@ public final class ClaudeTerminalTopComponent extends TopComponent {
         if (tc != null && tc.tabs.indexOfComponent(session) >= 0) {
             tc.tabs.setSelectedComponent(session);
             tc.requestActive();
+            session.focusTerminal();
         }
+    }
+
+    /** Lists the tabs in the Ctrl+Tab window switcher. */
+    @Override
+    public SubComponent[] getSubComponents() {
+        return subComponents(tabs);
+    }
+
+    static SubComponent[] subComponents(JTabbedPane tabs) {
+        List<SubComponent> subComponents = new ArrayList<>();
+        for (int i = 0; i < tabs.getTabCount(); i++) {
+            if (tabs.getComponentAt(i) instanceof ClaudeTerminalSession session) {
+                subComponents.add(new SubComponent(tabs.getTitleAt(i), session.getCwd().getPath(),
+                        e -> selectSession(session), session == tabs.getSelectedComponent()));
+            }
+        }
+        // The switcher hides the active tab, so a single one would leave an empty column.
+        return subComponents.size() < 2 ? new SubComponent[0] : subComponents.toArray(SubComponent[]::new);
     }
 
     private static ClaudeTerminalTopComponent showInstance() {

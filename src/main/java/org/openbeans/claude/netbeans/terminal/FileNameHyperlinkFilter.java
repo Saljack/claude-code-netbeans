@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
@@ -37,6 +38,8 @@ import org.openide.util.RequestProcessor;
 /**
  * Turns bare file names printed in the terminal (e.g. {@code Foo.java},
  * {@code Foo.java:568}, {@code Foo.java:568-585}) into Ctrl+clickable links.
+ * Relative paths missing under the session's cwd are linked too, as they may
+ * belong to another open project.
  * Only names with a known source extension are linked. The file is searched
  * on click: under the session's cwd first, then under the open projects.
  * Several matches show a chooser; a line range opens at its first line.
@@ -57,10 +60,12 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
     /**
      * Group 1: directories before the ellipsis of an elided path
      * ({@code src/main/java/} of {@code src/main/java/.../a/Foo.java}),
-     * 2: directories after it ({@code a/}), 3: name, 4: line.
+     * 2: directories after it ({@code a/}), 3: directories of a full relative
+     * path, 4: name, 5: line.
      */
     private static final Pattern NAME_PATTERN = Pattern.compile(
-            "(?<![\\w./\\\\~-])(?:([\\w./~-]*/)?(?:\\.\\.\\.|\u2026)/((?:[\\w.~-]+/)*))?"
+            "(?<![\\w./\\\\~-])(?:([\\w./~-]*/)?(?:\\.\\.\\.|\u2026)/((?:[\\w.~-]+/)*)"
+            + "|((?:(?!\\.\\.)[\\w.-]+/)+))?"
             + "([\\w-][\\w.-]*\\.(?:" + EXTENSIONS + "))(?![\\w/\\\\-]|\\.\\w)"
             + "(?::(\\d+)(?:-\\d+|:\\d+)?)?");
 
@@ -83,9 +88,17 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
         while (matcher.find()) {
             String prefix = matcher.group(1);
             String suffix = matcher.group(2);
-            String name = matcher.group(3);
-            int lineNumber = matcher.group(4) == null ? -1 : parseLine(matcher.group(4));
-            LinkInfo info = new LinkInfo(() -> RP.post(() -> navigate(prefix, suffix, name, lineNumber)));
+            String dirs = matcher.group(3);
+            String name = matcher.group(4);
+            if (dirs != null && cwd != null && new File(cwd, dirs + name).isFile()) {
+                // FilePathHyperlinkFilter links it.
+                continue;
+            }
+            int lineNumber = matcher.group(5) == null ? -1 : parseLine(matcher.group(5));
+            UnaryOperator<List<File>> selector = dirs == null
+                    ? files -> narrow(files, prefix, suffix, name)
+                    : files -> withPath(files, dirs + name);
+            LinkInfo info = new LinkInfo(() -> RP.post(() -> navigate(name, lineNumber, selector)));
             if (items == null) {
                 items = new ArrayList<>();
             }
@@ -102,14 +115,14 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
         }
     }
 
-    private void navigate(String prefix, String suffix, String name, int lineNumber) {
+    private void navigate(String name, int lineNumber, UnaryOperator<List<File>> selector) {
         List<Path> roots = new ArrayList<>();
         if (cwd != null) {
             roots.add(cwd.toPath());
         }
-        List<File> matches = narrow(findFiles(roots, name), prefix, suffix, name);
+        List<File> matches = selector.apply(findFiles(roots, name));
         if (matches.isEmpty()) {
-            matches = narrow(findFiles(openProjectRoots(), name), prefix, suffix, name);
+            matches = selector.apply(findFiles(openProjectRoots(), name));
         }
         switch (matches.size()) {
             case 0 -> StatusDisplayer.getDefault().setStatusText("File not found: " + name);
@@ -138,6 +151,14 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
                 .filter(f -> f.getPath().endsWith(tail) && (head == null || f.getPath().contains(head)))
                 .toList();
         return narrowed.isEmpty() ? files : narrowed;
+    }
+
+    /** Keeps only the files whose path ends with the whole relative path. */
+    static List<File> withPath(List<File> files, String relativePath) {
+        Path tail = Path.of(relativePath).normalize();
+        return files.stream()
+                .filter(f -> f.toPath().endsWith(tail))
+                .toList();
     }
 
     private List<Path> openProjectRoots() {
