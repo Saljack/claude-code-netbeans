@@ -4,11 +4,6 @@ import com.jediterm.terminal.model.hyperlinks.HyperlinkFilter;
 import com.jediterm.terminal.model.hyperlinks.LinkInfo;
 import com.jediterm.terminal.model.hyperlinks.LinkResult;
 import com.jediterm.terminal.model.hyperlinks.LinkResultItem;
-import java.awt.Component;
-import java.awt.KeyboardFocusManager;
-import java.awt.MouseInfo;
-import java.awt.Point;
-import java.awt.PointerInfo;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -26,8 +21,6 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import org.netbeans.api.project.Project;
 import org.netbeans.api.project.ui.OpenProjects;
@@ -49,7 +42,7 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
     private static final Logger LOGGER = Logger.getLogger(FileNameHyperlinkFilter.class.getName());
     private static final RequestProcessor RP = new RequestProcessor("ClaudeTerminalFileName", 1, true);
 
-    private static final String EXTENSIONS = String.join("|",
+    static final Set<String> EXTENSIONS = Set.of(
             "java", "kts", "kt", "groovy", "scala",
             "xml", "xsd", "wsdl", "html", "htm", "css", "scss",
             "markdown", "md", "txt", "csv",
@@ -66,7 +59,7 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
     private static final Pattern NAME_PATTERN = Pattern.compile(
             "(?<![\\w./\\\\~-])(?:([\\w./~-]*/)?(?:\\.\\.\\.|\u2026)/((?:[\\w.~-]+/)*)"
             + "|((?:(?!\\.\\.)[\\w.-]+/)+))?"
-            + "([\\w-][\\w.-]*\\.(?:" + EXTENSIONS + "))(?![\\w/\\\\-]|\\.\\w)"
+            + "([\\w-][\\w.-]*\\.(?:" + String.join("|", EXTENSIONS) + "))(?![\\w/\\\\-]|\\.\\w)"
             + "(?::(\\d+)(?:-\\d+|:\\d+)?)?");
 
     private static final Set<String> SKIPPED_DIRS = Set.of("target", "build", "node_modules", "out", "dist");
@@ -129,7 +122,8 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
             case 1 -> FilePathHyperlinkFilter.openInEditor(matches.get(0), lineNumber);
             default -> {
                 List<File> candidates = matches;
-                SwingUtilities.invokeLater(() -> showChooser(candidates, lineNumber));
+                SwingUtilities.invokeLater(() -> LinkChooser.show(candidates, this::displayPath,
+                        file -> FilePathHyperlinkFilter.openInEditor(file, lineNumber)));
             }
         }
     }
@@ -221,24 +215,6 @@ final class FileNameHyperlinkFilter implements HyperlinkFilter {
         List<File> sorted = new ArrayList<>(found);
         sorted.sort(Comparator.comparing(File::getPath));
         return sorted;
-    }
-
-    private void showChooser(List<File> candidates, int lineNumber) {
-        Component invoker = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        PointerInfo pointer = MouseInfo.getPointerInfo();
-        if (invoker == null || !invoker.isShowing() || pointer == null) {
-            FilePathHyperlinkFilter.openInEditor(candidates.get(0), lineNumber);
-            return;
-        }
-        JPopupMenu menu = new JPopupMenu();
-        for (File candidate : candidates) {
-            JMenuItem item = new JMenuItem(displayPath(candidate));
-            item.addActionListener(e -> FilePathHyperlinkFilter.openInEditor(candidate, lineNumber));
-            menu.add(item);
-        }
-        Point location = pointer.getLocation();
-        SwingUtilities.convertPointFromScreen(location, invoker);
-        menu.show(invoker, location.x, location.y);
     }
 
     private String displayPath(File file) {

@@ -363,6 +363,7 @@ public class ClaudeTerminalPanel extends TerminalPanel {
             return null;
         }
         String text;
+        TerminalLine line;
         int column;
         TerminalTextBuffer buffer = getTerminalTextBuffer();
         try {
@@ -371,7 +372,7 @@ public class ClaudeTerminalPanel extends TerminalPanel {
             column = cell.x;
             buffer.lock();
             try {
-                TerminalLine line = buffer.getLine(cell.y);
+                line = buffer.getLine(cell.y).copy();
                 text = line.getText();
             } finally {
                 buffer.unlock();
@@ -381,7 +382,9 @@ public class ClaudeTerminalPanel extends TerminalPanel {
             return null;
         }
         for (HyperlinkFilter filter : linkFilters) {
-            LinkResult result = filter.apply(text);
+            LinkResult result = filter instanceof JavaElementHyperlinkFilter javaFilter
+                    ? javaFilter.apply(text, (row, start, end) -> CodeColor.isCode(line, start, end))
+                    : filter.apply(text);
             if (result == null) {
                 continue;
             }

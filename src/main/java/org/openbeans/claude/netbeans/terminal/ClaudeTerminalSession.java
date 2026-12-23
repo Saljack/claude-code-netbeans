@@ -1,6 +1,7 @@
 package org.openbeans.claude.netbeans.terminal;
 
 import com.jediterm.terminal.TtyConnector;
+import com.jediterm.terminal.model.TerminalTextBuffer;
 import com.jediterm.terminal.ui.JediTermWidget;
 import com.jediterm.terminal.ui.TerminalPanel;
 import com.pty4j.PtyProcess;
@@ -217,6 +218,12 @@ public final class ClaudeTerminalSession extends JPanel {
         // http/https URLs go to the system browser via NetBeans'
         // URLDisplayer.
         widget.addHyperlinkFilter(new HttpLinkHyperlinkFilter());
+        if (launchMode == Mode.CLAUDE) {
+            TerminalTextBuffer buffer = widget.getTerminalTextBuffer();
+            widget.addHyperlinkFilter(new JavaElementHyperlinkFilter(
+                    (row, start, end) -> CodeColor.isCodeOnScreen(buffer, row, start, end),
+                    new JavaElementNavigator(cwd)::open));
+        }
         add(widget, BorderLayout.CENTER);
         revalidate();
         repaint();

@@ -16,6 +16,7 @@ A NetBeans IDE plugin that provides integration with Claude Code through the Mod
 - **Embedded `claude` CLI**: Dockable JediTerm-backed terminal that auto-launches and auto-binds to this NetBeans instance
 - **Tabs in the Ctrl+Tab switcher**: Select the "Claude Terminal" row and press Right to pick one of its tabs, or "Claude Code Sessions" to open a recent session
 - **File links**: Ctrl+click file names and paths in the terminal, including relative paths that belong to another open project
+- **Java links**: Ctrl+click a class or member name printed as code (`Foo`, `Foo.bar()`, `Foo#bar`) to open it, including classes from the libraries of open projects
 - **Automatic Detection**: Creates a lock file that Claude Code CLI can discover
 - **WebSocket Communication**: Establishes real-time communication using MCP over WebSocket
 - **IDE Integration**: Provides access to NetBeans project structure, file operations, and editor content
@@ -27,7 +28,7 @@ A NetBeans IDE plugin that provides integration with Claude Code through the Mod
 
 ### Prerequisites
 
-- NetBeans IDE 29.0 or later
+- NetBeans IDE 29.0 or later with Java support
 - Java 21 or later (the plugin module is built against Java 21)
 - Maven 3.6 or later
 - `claude` CLI on `PATH` (override with `-J-Dclaude.code.cli=/path/to/claude` in `etc/netbeans.conf`)
